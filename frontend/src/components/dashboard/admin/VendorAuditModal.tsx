@@ -6,6 +6,11 @@ import {
   getVendorDetail,
   verifyStatutory,
   reviewDocument,
+  getAdminGstCaptcha,
+  verifyAdminGstLive,
+  type GstCaptchaResponse,
+  type LiveGstTaxpayerDetails,
+  type LiveGstVerificationResponse,
   VerificationDecisionPayload,
   PersonnelItem,
   DocumentVaultItem,
@@ -43,6 +48,7 @@ import {
   FileSearch,
   ArrowLeft,
   Eye,
+  RefreshCw,
 } from 'lucide-react';
 
 export interface StepDocumentItem {
@@ -127,6 +133,7 @@ interface VendorAuditModalProps {
   initialVendor?: AdminQueueItem;
   isOpen: boolean;
   onClose: () => void;
+  onGstinStatusUpdated?: () => void;
   onAuditComplete: (result: {
     decision: 'APPROVED' | 'REJECTED' | 'ACTION_REQUIRED';
     businessId: number;
@@ -139,6 +146,7 @@ export function VendorAuditModal({
   initialVendor,
   isOpen,
   onClose,
+  onGstinStatusUpdated,
   onAuditComplete,
 }: VendorAuditModalProps) {
   const { hasPermission } = useAuth();
@@ -164,6 +172,24 @@ export function VendorAuditModal({
   // Document Vault tab search & filter
   const [docSearchQuery, setDocSearchQuery] = useState('');
   const [docStepFilter, setDocStepFilter] = useState<string>('all');
+
+  // Admin Live GSTN Portal Verification State
+  const [gstCaptcha, setGstCaptcha] = useState<GstCaptchaResponse | null>(null);
+  const [gstCaptchaCode, setGstCaptchaCode] = useState('');
+  const [loadingGstCaptcha, setLoadingGstCaptcha] = useState(false);
+  const [verifyingGstLive, setVerifyingGstLive] = useState(false);
+  const [liveGstResponse, setLiveGstResponse] = useState<LiveGstVerificationResponse | null>(null);
+  const [gstLookupError, setGstLookupError] = useState<string | null>(null);
+
+  const savedLiveGst: LiveGstTaxpayerDetails | null = useMemo(() => {
+    const raw = vendor?.statutory?.statutoryPayload?.liveGstVerification;
+    if (raw && typeof raw === 'object' && 'legalName' in raw) {
+      return raw as LiveGstTaxpayerDetails;
+    }
+    return null;
+  }, [vendor]);
+
+  const activeLiveGst = liveGstResponse?.taxpayer || savedLiveGst;
 
   // Fetch complete dossier when businessId changes
   useEffect(() => {
@@ -794,6 +820,109 @@ export function VendorAuditModal({
     }
   };
 
+  // Admin Live GSTN Captcha & Lookup Handlers
+  const handleLoadGstCaptcha = async () => {
+    setLoadingGstCaptcha(true);
+    setGstLookupError(null);
+    setGstCaptchaCode('');
+    try {
+      const data = await getAdminGstCaptcha();
+      setGstCaptcha(data);
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Failed to load GST captcha';
+      setGstLookupError(msg);
+      toast.error('GST Captcha Error', { description: msg });
+    } finally {
+      setLoadingGstCaptcha(false);
+    }
+  };
+
+  const handleVerifyGstLive = async () => {
+    const targetGstin = vendor?.statutory?.gstin?.trim().toUpperCase();
+    if (!targetGstin) {
+      toast.error('No GSTIN submitted by this vendor');
+      return;
+    }
+    if (!gstCaptcha?.captcha_cookie && !gstCaptcha?.cookies) {
+      toast.error('Load GST captcha first');
+      return;
+    }
+    const cleanCaptcha = gstCaptchaCode.trim();
+    if (!/^[0-9]{6}$/.test(cleanCaptcha)) {
+      setGstLookupError('Enter a valid 6-digit captcha code from the image.');
+      return;
+    }
+
+    setVerifyingGstLive(true);
+    setGstLookupError(null);
+    try {
+      const res = await verifyAdminGstLive({
+        businessId,
+        gst_number: targetGstin,
+        captcha: cleanCaptcha,
+        captcha_cookie: gstCaptcha.captcha_cookie,
+        cookies: gstCaptcha.cookies,
+      });
+      setLiveGstResponse(res);
+      setGstCaptcha(null);
+      setGstCaptchaCode('');
+
+      if (res.updatedGstnStatus || typeof res.updatedTrustScore === 'number') {
+        setVendor((prev) =>
+          prev
+            ? {
+                ...prev,
+                score:
+                  typeof res.updatedTrustScore === 'number'
+                    ? res.updatedTrustScore
+                    : prev.score,
+                statutory: {
+                  ...prev.statutory,
+                  gstin: res.taxpayer.gstin,
+                  gstnStatus:
+                    res.updatedGstnStatus || prev.statutory?.gstnStatus,
+                  lastSyncedAt: res.taxpayer.lastSyncedAt,
+                },
+              }
+            : prev
+        );
+      }
+
+      if (res.gstnStatusUpdated) {
+        onGstinStatusUpdated?.();
+        toast.success('GSTIN Verified & Activated!', {
+          description: `${res.taxpayer.gstin} (${res.taxpayer.legalName}) status changed from PENDING to ACTIVE.`,
+        });
+      } else if (res.comparison?.matched) {
+        toast.success('Live GSTN Data Fetched', {
+          description: `${res.taxpayer.legalName} • Status: ${res.taxpayer.status}`,
+        });
+      } else if (!res.comparison?.isActive) {
+        toast.warning('GSTIN Not Active on GSTN Portal', {
+          description: `Portal status is ${res.taxpayer.status} — saved GSTN status remains ${res.updatedGstnStatus || 'PENDING'}.`,
+        });
+      } else if (res.comparison?.legalNameMatches === false) {
+        toast.warning('Legal Name Mismatch Detected', {
+          description: `GSTN shows "${res.taxpayer.legalName}". Status kept ${res.updatedGstnStatus || 'PENDING'} until reviewed.`,
+        });
+      } else {
+        toast.success('Live GSTN Data Fetched', {
+          description: `${res.taxpayer.legalName} • Status: ${res.taxpayer.status}`,
+        });
+      }
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Live GSTN verification failed';
+      setGstLookupError(msg);
+      if (msg.toLowerCase().includes('captcha')) {
+        setGstCaptcha(null);
+        setGstCaptchaCode('');
+      }
+      toast.error('Live GSTN Lookup Failed', { description: msg });
+    } finally {
+      setVerifyingGstLive(false);
+    }
+  };
+
   const getDocUrl = (url?: string): string => {
     if (!url) return '';
     let cleanPath = url;
@@ -1305,6 +1434,20 @@ export function VendorAuditModal({
                           {vendor.statutory?.cin || 'N/A'}
                         </span>
                       </div>
+                      <div className="pt-2 border-t border-slate-100 flex items-center justify-between gap-2">
+                        <span className="text-[11px] text-slate-500">
+                          {activeLiveGst
+                            ? `Live GSTN: ${activeLiveGst.status}`
+                            : 'Live GSTN Check'}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setActiveTab('step2')}
+                          className="text-[11px] font-bold text-primary-700 hover:underline"
+                        >
+                          {activeLiveGst ? 'View / Re-check →' : 'Verify on GSTN →'}
+                        </button>
+                      </div>
                     </div>
                   </div>
 
@@ -1472,8 +1615,16 @@ export function VendorAuditModal({
                       <span className="font-mono text-sm font-bold text-primary-950">
                         {vendor.statutory?.gstin || 'N/A'}
                       </span>
-                      <span className="text-[10px] text-emerald-700 block font-bold mt-1">
-                        Status: {vendor.statutory?.gstnStatus || 'ACTIVE'}
+                      <span
+                        className={`text-[10px] block font-bold mt-1 ${
+                          vendor.statutory?.gstnStatus === 'ACTIVE'
+                            ? 'text-emerald-700'
+                            : vendor.statutory?.gstnStatus === 'INVALID'
+                            ? 'text-rose-700'
+                            : 'text-amber-700'
+                        }`}
+                      >
+                        Status: {vendor.statutory?.gstnStatus || 'PENDING'}
                       </span>
                     </div>
                     <div className="p-3.5 bg-slate-50 rounded-xl border border-slate-200">
@@ -1516,6 +1667,143 @@ export function VendorAuditModal({
                         {vendor.turnover || '₹25 Cr - ₹50 Cr'}
                       </span>
                     </div>
+                  </div>
+
+                  {/* Admin Live GSTN Portal Verification Panel */}
+                  <div className="mt-4 rounded-xl border border-primary-200 bg-primary-50/40 p-4 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <p className="text-xs font-bold text-primary-950 flex items-center gap-1.5">
+                          <ShieldCheck className="size-4 text-primary-700" />
+                          <span>Live GSTN Portal Verification (Admin Check)</span>
+                        </p>
+                        <p className="text-[11px] text-slate-600 mt-0.5">
+                          Fetch live GSTN taxpayer status & legal name from services.gst.gov.in by solving the portal captcha.
+                        </p>
+                      </div>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={handleLoadGstCaptcha}
+                        disabled={loadingGstCaptcha || !vendor.statutory?.gstin}
+                        className="bg-white text-xs"
+                      >
+                        <RefreshCw className={`size-3.5 mr-1.5 ${loadingGstCaptcha ? 'animate-spin' : ''}`} />
+                        <span>{gstCaptcha ? 'Refresh Captcha' : 'Verify GST Captcha'}</span>
+                      </Button>
+                    </div>
+
+                    {!vendor.statutory?.gstin && (
+                      <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+                        Vendor has not submitted a GSTIN yet.
+                      </p>
+                    )}
+
+                    {gstCaptcha && (
+                      <div className="flex flex-wrap items-center gap-3 bg-white p-3 rounded-xl border border-slate-200">
+                        <div className="rounded-lg border border-slate-200 bg-slate-50 px-2 py-1">
+                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                          <img
+                            src={`data:image/png;base64,${gstCaptcha.captcha_image}`}
+                            alt="GST Portal Captcha"
+                            className="h-11 w-auto object-contain"
+                          />
+                        </div>
+                        <input
+                          type="text"
+                          value={gstCaptchaCode}
+                          onChange={(e) => setGstCaptchaCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                          placeholder="Enter 6-digit captcha"
+                          maxLength={6}
+                          className="h-9 w-44 rounded-lg border border-slate-300 px-3 font-mono text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-primary-500/30"
+                        />
+                        <Button
+                          size="sm"
+                          variant="primary"
+                          onClick={handleVerifyGstLive}
+                          disabled={verifyingGstLive || gstCaptchaCode.length !== 6}
+                          className="bg-primary-950 hover:bg-primary-900 text-xs"
+                        >
+                          {verifyingGstLive ? 'Verifying...' : 'Verify Live on GSTN'}
+                        </Button>
+                      </div>
+                    )}
+
+                    {gstLookupError && (
+                      <div className="text-xs text-rose-700 bg-rose-50 border border-rose-200 rounded-lg px-3 py-2 flex items-center gap-2">
+                        <AlertCircle className="size-4 shrink-0" />
+                        <span>{gstLookupError}</span>
+                      </div>
+                    )}
+
+                    {activeLiveGst && (
+                      <div className="bg-white rounded-xl border border-slate-200 p-3.5 space-y-2.5 text-xs">
+                        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2">
+                          <div className="flex items-center gap-2">
+                            <span className="font-mono font-bold text-slate-900">{activeLiveGst.gstin}</span>
+                            <span
+                              className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                                activeLiveGst.status.toUpperCase() === 'ACTIVE'
+                                  ? 'bg-emerald-100 text-emerald-800'
+                                  : 'bg-rose-100 text-rose-800'
+                              }`}
+                            >
+                              GSTN Status: {activeLiveGst.status}
+                            </span>
+                            {liveGstResponse?.comparison?.legalNameMatches !== undefined &&
+                              liveGstResponse.comparison.legalNameMatches !== null && (
+                                <span
+                                  className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                                    liveGstResponse.comparison.legalNameMatches
+                                      ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                      : 'bg-amber-50 text-amber-800 border border-amber-200'
+                                  }`}
+                                >
+                                  {liveGstResponse.comparison.legalNameMatches
+                                    ? 'Legal Name Matched'
+                                    : 'Legal Name Mismatch'}
+                                </span>
+                              )}
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setNotes(
+                                `Live GSTN Verified (${activeLiveGst.gstin}): Status=${activeLiveGst.status}, Legal Name=${activeLiveGst.legalName}, Type=${activeLiveGst.companyType || 'N/A'}.`
+                              )
+                            }
+                            className="text-[11px] font-bold text-primary-700 hover:underline"
+                          >
+                            Copy to Auditor Notes
+                          </button>
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                          <div>
+                            <span className="text-[10px] font-semibold text-slate-400 block">Registered Legal Name</span>
+                            <span className="font-bold text-slate-900">{activeLiveGst.legalName}</span>
+                          </div>
+                          <div>
+                            <span className="text-[10px] font-semibold text-slate-400 block">Trade Name / Constitution</span>
+                            <span className="font-medium text-slate-800">
+                              {[activeLiveGst.tradeName, activeLiveGst.companyType].filter(Boolean).join(' • ') || 'N/A'}
+                            </span>
+                          </div>
+                          <div>
+                            <span className="text-[10px] font-semibold text-slate-400 block">Principal Address (GSTN)</span>
+                            <span className="text-slate-700">{activeLiveGst.address || 'N/A'}</span>
+                          </div>
+                          <div>
+                            <span className="text-[10px] font-semibold text-slate-400 block">Registration Date & Nature</span>
+                            <span className="text-slate-700">
+                              {[activeLiveGst.registrationDate, activeLiveGst.businessNature?.join(', ')]
+                                .filter(Boolean)
+                                .join(' • ') || 'N/A'}
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+                    )}
                   </div>
                 </div>
 

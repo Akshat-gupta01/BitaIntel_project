@@ -869,6 +869,7 @@ export default function AdminDashboardPage() {
                 setSelectedVendorId(null);
                 setSelectedVendorInitial(undefined);
               }}
+              onGstinStatusUpdated={() => loadData(false)}
               onAuditComplete={handleAuditComplete}
             />
           ) : activeTab === 'access_control' ? (

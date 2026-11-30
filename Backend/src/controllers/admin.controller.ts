@@ -24,6 +24,7 @@ import {
 } from "../models/index.js";
 import { recordAuditLog } from "../services/audit.service.js";
 import { createNotification } from "../services/notification.service.js";
+import { GstinAdapter, GstinAdapterError } from "../adapters/gstin.adapter.js";
 import { sendSuccess, sendError } from "../utils/apiResponse.js";
 import { parsePagination, buildPaginationMeta } from "../utils/pagination.js";
 import {
@@ -576,5 +577,190 @@ export async function getAuditLogs(req: Request, res: Response) {
   } catch (error) {
     console.error("Get Audit Logs Error:", error);
     return sendError(res, "Failed to fetch audit logs", 500, "ERR_INTERNAL_SERVER");
+  }
+}
+
+/**
+ * 6. GET /api/v1/admin/gst/captcha
+ * Fetches live GSTN portal captcha image (base64) + session cookies for Admin verification.
+ */
+export async function getAdminGstCaptcha(_req: Request, res: Response) {
+  try {
+    const data = await GstinAdapter.getCaptcha();
+    return sendSuccess(res, data);
+  } catch (error) {
+    if (error instanceof GstinAdapterError) {
+      return sendError(
+        res,
+        error.message,
+        error.statusCode,
+        "ERR_GST_CAPTCHA_FAILED",
+        error.details
+      );
+    }
+    console.error("Admin GST Captcha Error:", error);
+    return sendError(res, "Failed to fetch GST captcha", 500, "ERR_INTERNAL_SERVER");
+  }
+}
+
+/**
+ * 7. POST /api/v1/admin/gst/verify-live
+ * Verifies a GSTIN live against services.gst.gov.in using Admin-solved captcha & cookies.
+ */
+export async function verifyAdminGstLive(req: Request, res: Response) {
+  try {
+    const { businessId, gst_number, gstin, captcha, captcha_cookie, cookies } = req.body || {};
+
+    let targetGstin = String(gst_number || gstin || "").trim().toUpperCase();
+    let business: BusinessEntity | null = null;
+    let statutory: StatutoryIdentifier | null = null;
+
+    if (businessId !== undefined && businessId !== null && businessId !== "") {
+      const numericId = Number(businessId);
+      if (isNaN(numericId) || numericId <= 0) {
+        return sendError(res, "Invalid businessId provided", 400, "ERR_INVALID_BUSINESS_ID");
+      }
+      business = await BusinessEntity.findByPk(numericId);
+      if (!business) {
+        return sendError(res, `Business with ID ${numericId} not found.`, 404, "ERR_NOT_FOUND");
+      }
+      statutory = await StatutoryIdentifier.findOne({ where: { businessId: business.id } });
+      if (!targetGstin && statutory?.gstin) {
+        targetGstin = statutory.gstin.trim().toUpperCase();
+      }
+    }
+
+    if (!targetGstin) {
+      return sendError(res, "GSTIN is required for live verification.", 400, "ERR_MISSING_GSTIN");
+    }
+
+    const taxpayer = await GstinAdapter.fetchTaxpayerDetails({
+      gst_number: targetGstin,
+      captcha,
+      captcha_cookie,
+      cookies,
+    });
+
+    const normalizeCompanyName = (val?: string | null) =>
+      String(val || "")
+        .toLowerCase()
+        .replace(/\b(private|pvt|limited|ltd|llp|inc|co)\b/g, " ")
+        .replace(/[^a-z0-9\s]/g, " ")
+        .replace(/\s+/g, " ")
+        .trim();
+
+    const submittedNames = [business?.legalName, business?.name]
+      .map(normalizeCompanyName)
+      .filter((n) => n.length >= 3);
+    const liveNames = [taxpayer.legalName, taxpayer.tradeName]
+      .map(normalizeCompanyName)
+      .filter((n) => n.length >= 3);
+
+    const legalNameMatches = Boolean(
+      submittedNames.some((bName) =>
+        liveNames.some(
+          (gName) =>
+            gName === bName || gName.includes(bName) || bName.includes(gName)
+        )
+      )
+    );
+    const isActive = taxpayer.status.trim().toUpperCase() === "ACTIVE";
+    const gstinMatchesSubmitted = Boolean(
+      !statutory?.gstin ||
+        statutory.gstin.trim().toUpperCase() === taxpayer.gstin
+    );
+    const instantVerifiedMatch = Boolean(
+      isActive && gstinMatchesSubmitted && (business ? legalNameMatches : true)
+    );
+
+    let gstnStatusUpdated = false;
+    let updatedTrustScore: number | undefined = business?.score;
+
+    if (statutory) {
+      const previousStatus = statutory.gstnStatus;
+      const currentPayload =
+        (statutory.statutoryPayload as Record<string, unknown>) || {};
+      statutory.statutoryPayload = {
+        ...currentPayload,
+        liveGstVerification: taxpayer,
+      } as object;
+      statutory.lastSyncedAt = new Date();
+      if (!statutory.pan && taxpayer.pan) {
+        statutory.pan = taxpayer.pan;
+      }
+      if (instantVerifiedMatch) {
+        statutory.gstnStatus = "ACTIVE";
+        gstnStatusUpdated = previousStatus !== "ACTIVE";
+      }
+      await statutory.save();
+    }
+
+    if (business && instantVerifiedMatch) {
+      const computed = await computeAndSaveBusinessTrustScore(business.id);
+      if (computed) {
+        updatedTrustScore = computed.score;
+      }
+    }
+
+    if (business) {
+      await recordAuditLog({
+        req,
+        action: instantVerifiedMatch ? "GSTIN_LIVE_VERIFIED" : "GSTIN_LIVE_LOOKUP",
+        targetType: "BUSINESS",
+        targetId: business.id,
+        companyName: business.legalName || business.name,
+        summary: instantVerifiedMatch
+          ? `GSTIN ${taxpayer.gstin} live-matched (${taxpayer.legalName}) and instant-activated (ACTIVE).`
+          : `Admin fetched live GSTN record for ${taxpayer.gstin}: Status=${taxpayer.status}, LegalName=${taxpayer.legalName} (kept ${statutory?.gstnStatus || "PENDING"}).`,
+        metadata: {
+          gstin: taxpayer.gstin,
+          liveStatus: taxpayer.status,
+          liveLegalName: taxpayer.legalName,
+          legalNameMatches,
+          isActive,
+          instantVerifiedMatch,
+          gstnStatus: statutory?.gstnStatus || null,
+        },
+      });
+
+      if (gstnStatusUpdated && business.ownerUserId) {
+        await createNotification({
+          userId: business.ownerUserId,
+          businessId: business.id,
+          type: "VERIFICATION",
+          title: "GSTIN Verified & Activated",
+          message: `Your GSTIN (${taxpayer.gstin}) matched official GSTN records for ${taxpayer.legalName} and is now ACTIVE.`,
+          actionTab: "profile",
+        });
+      }
+    }
+
+    return sendSuccess(res, {
+      verified: true,
+      taxpayer,
+      gstnStatusUpdated,
+      updatedGstnStatus: statutory?.gstnStatus || null,
+      updatedTrustScore: updatedTrustScore ?? null,
+      comparison: {
+        isActive,
+        gstinMatchesSubmitted,
+        legalNameMatches: business ? legalNameMatches : null,
+        submittedLegalName: business?.legalName || business?.name || null,
+        matched: instantVerifiedMatch,
+      },
+    });
+  } catch (error) {
+    if (error instanceof GstinAdapterError) {
+      console.warn("[ADMIN GST LIVE VERIFY FAILED]:", error.statusCode, error.message);
+      return sendError(
+        res,
+        error.message,
+        error.statusCode,
+        "ERR_GST_LIVE_VERIFY_FAILED",
+        error.details
+      );
+    }
+    console.error("Admin Live GST Verification Error:", error);
+    return sendError(res, "Failed to verify GSTIN live", 500, "ERR_INTERNAL_SERVER");
   }
 }

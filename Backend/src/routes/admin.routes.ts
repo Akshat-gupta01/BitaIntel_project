@@ -6,6 +6,8 @@ import {
   verifyStatutory,
   reviewDocument,
   getAuditLogs,
+  getAdminGstCaptcha,
+  verifyAdminGstLive,
 } from "../controllers/admin.controller.js";
 import {
   getAdminEnquiries,
@@ -31,6 +33,8 @@ adminRouter.get("/verification-queue", authorize("verification.view"), getVerifi
 adminRouter.get("/vendors/:businessId", authorize("verification.view"), getVendorDetailForAdmin);
 adminRouter.patch("/verify-statutory/:businessId", authorize("verification.approve"), verifyStatutory);
 adminRouter.patch("/documents/:docId/review", authorize("documents.approve"), reviewDocument);
+adminRouter.get("/gst/captcha", authorize("verification.view"), getAdminGstCaptcha);
+adminRouter.post("/gst/verify-live", authorize("verification.view"), verifyAdminGstLive);
 
 // 🏢 Module 2: Vendor Management
 adminRouter.get("/vendors", authorize("vendors.view"), getAllVendors);

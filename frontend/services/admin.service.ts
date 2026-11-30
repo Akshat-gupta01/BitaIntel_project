@@ -172,6 +172,10 @@ export interface AdminQueueItem {
     gstnStatus?: string;
     panStatus?: string;
     lastSyncedAt?: string;
+    statutoryPayload?: {
+      liveGstVerification?: LiveGstTaxpayerDetails;
+      [key: string]: unknown;
+    } | null;
   };
   owner?: {
     id?: number;
@@ -416,4 +420,56 @@ export const getAdminAuditLogs = async (limit = 100): Promise<{ total: number; l
     total: data?.total ?? (Array.isArray(data?.logs) ? data.logs.length : 0),
     logs: Array.isArray(data?.logs) ? data.logs : [],
   };
+};
+
+export interface GstCaptchaResponse {
+  captcha_image: string;
+  captcha_cookie: string;
+  cookies?: string;
+}
+
+export interface LiveGstTaxpayerDetails {
+  gstin: string;
+  pan: string;
+  stateCode: string;
+  stateName: string;
+  status: string;
+  legalName: string;
+  tradeName: string | null;
+  businessNature: string[];
+  address: string | null;
+  companyType: string | null;
+  registrationDate: string | null;
+  lastSyncedAt: string;
+}
+
+export interface LiveGstVerificationResponse {
+  verified: boolean;
+  taxpayer: LiveGstTaxpayerDetails;
+  gstnStatusUpdated?: boolean;
+  updatedGstnStatus?: string | null;
+  updatedTrustScore?: number | null;
+  comparison?: {
+    isActive: boolean;
+    gstinMatchesSubmitted?: boolean;
+    legalNameMatches: boolean | null;
+    submittedLegalName: string | null;
+    matched?: boolean;
+  };
+}
+
+export const getAdminGstCaptcha = async (): Promise<GstCaptchaResponse> => {
+  const response = await api.get("/admin/gst/captcha");
+  return response.data?.data || response.data;
+};
+
+export const verifyAdminGstLive = async (payload: {
+  businessId?: number;
+  gst_number: string;
+  captcha: string;
+  captcha_cookie: string;
+  cookies?: string;
+}): Promise<LiveGstVerificationResponse> => {
+  const response = await api.post("/admin/gst/verify-live", payload);
+  return response.data?.data || response.data;
 };
