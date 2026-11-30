@@ -8,6 +8,8 @@ import { Card } from '@/components/ui/Card';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { Dialog } from '@/components/ui/Dialog';
+import { Pagination } from '@/components/ui/Pagination';
+import { usePagination } from '@/hooks/usePagination';
 import { ScoreRing } from '@/components/business/ScoreRing';
 import { BitaintelVerifiedBadge } from '@/components/business/BitaintelVerifiedBadge';
 import { BusinessAvatar } from '@/components/shared/BusinessLogoUploader';
@@ -81,7 +83,58 @@ interface PublicCatalogProduct {
 type ProfileCatalogItem = ProductCatalogItem & {
   hasTds?: boolean;
   hasCoa?: boolean;
+  hasSds?: boolean;
 };
+
+interface ProductDocDescriptor {
+  key: 'tds' | 'coa' | 'sds';
+  shortLabel: string;
+  fullLabel: string;
+  docPath?: string;
+  hasDoc: boolean;
+  tableClass: string;
+  dotClass: string;
+  modalClass: string;
+  iconColorClass: string;
+}
+
+function getProductDocDescriptors(prod: ProfileCatalogItem): ProductDocDescriptor[] {
+  return [
+    {
+      key: 'tds',
+      shortLabel: 'TDS',
+      fullLabel: 'Technical Data Sheet (TDS)',
+      docPath: prod.technicalDataSheetDoc,
+      hasDoc: Boolean(prod.hasTds || prod.technicalDataSheetDoc),
+      tableClass: 'bg-emerald-50 text-emerald-800 hover:bg-emerald-100 border-emerald-300',
+      dotClass: 'bg-emerald-500',
+      modalClass: 'bg-primary-50 border-primary-200 text-primary-800 hover:bg-primary-100',
+      iconColorClass: 'text-emerald-600',
+    },
+    {
+      key: 'coa',
+      shortLabel: 'COA',
+      fullLabel: 'Certificate of Analysis (COA)',
+      docPath: prod.coaDoc,
+      hasDoc: Boolean(prod.hasCoa || prod.coaDoc),
+      tableClass: 'bg-blue-50 text-blue-800 hover:bg-blue-100 border-blue-300',
+      dotClass: 'bg-blue-500',
+      modalClass: 'bg-emerald-50 border-emerald-200 text-emerald-800 hover:bg-emerald-100',
+      iconColorClass: 'text-blue-600',
+    },
+    {
+      key: 'sds',
+      shortLabel: 'SDS',
+      fullLabel: 'Safety Data Sheet (SDS)',
+      docPath: prod.sdsDoc,
+      hasDoc: Boolean(prod.hasSds || prod.sdsDoc),
+      tableClass: 'bg-amber-50 text-amber-800 hover:bg-amber-100 border-amber-300',
+      dotClass: 'bg-amber-500',
+      modalClass: 'bg-amber-50 border-amber-200 text-amber-800 hover:bg-amber-100',
+      iconColorClass: 'text-amber-600',
+    },
+  ];
+}
 
 function toSampleAvailability(value?: string | null): ProductCatalogItem['sampleAvailability'] {
   return value === 'Available Paid' || value === 'Not Available' ? value : 'Available Free';
@@ -114,6 +167,7 @@ function mapPublicProduct(p: PublicCatalogProduct, fallbackId: string): ProfileC
     images: vendorService.normalizeImageArray(p.images),
     hasTds: Boolean(p.hasTds || p.technicalDataSheetDoc),
     hasCoa: Boolean(p.hasCoa || p.coaDoc),
+    hasSds: Boolean(p.hasSds || p.sdsDoc),
     catalogueDoc: p.catalogueDoc || undefined,
     technicalDataSheetDoc: p.technicalDataSheetDoc || undefined,
     coaDoc: p.coaDoc || undefined,
@@ -205,6 +259,8 @@ export function BusinessProfileClient({ business: b }: BusinessProfileClientProp
         .some((val) => String(val).toLowerCase().includes(q))
     );
   }, [catalogProducts, catalogSearchQuery]);
+
+  const productsPagination = usePagination(filteredCatalogProducts, 10);
 
   function formatIndicativePrice(prod: ProfileCatalogItem): string {
     const rawPrice = String(prod.indicativePrice || '').trim();
@@ -917,7 +973,7 @@ export function BusinessProfileClient({ business: b }: BusinessProfileClientProp
                       </span>
                     </div>
                     <p className="text-xs text-slate-500 mt-0.5 max-w-xl">
-                      Products visible to corporate buyers with audited Technical Data Sheets (TDS) and Certificates of Analysis (COA)
+                      Products visible to corporate buyers with audited Technical Data Sheets (TDS), Certificates of Analysis (COA), and Safety Data Sheets (SDS)
                     </p>
                   </div>
                 </div>
@@ -927,7 +983,10 @@ export function BusinessProfileClient({ business: b }: BusinessProfileClientProp
                   <input
                     type="text"
                     value={catalogSearchQuery}
-                    onChange={(e) => setCatalogSearchQuery(e.target.value)}
+                    onChange={(e) => {
+                      setCatalogSearchQuery(e.target.value);
+                      productsPagination.resetPage();
+                    }}
                     placeholder="Search products or HSN..."
                     className="w-full pl-8 pr-3 py-2 text-xs rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-primary-500/20 focus:border-primary-500 transition-all bg-white"
                   />
@@ -942,11 +1001,11 @@ export function BusinessProfileClient({ business: b }: BusinessProfileClientProp
                     <p className="text-amber-900 leading-relaxed">
                       {isVisitor ? (
                         <>
-                          <strong className="font-bold">Visitor Preview Mode:</strong> Commercial unit pricing and downloadable certified batch compliance documents (TDS &amp; COA) require a verified B2B account.
+                          <strong className="font-bold">Visitor Preview Mode:</strong> Commercial unit pricing and downloadable certified batch compliance documents (TDS, COA &amp; SDS) require a verified B2B account.
                         </>
                       ) : (
                         <>
-                          <strong className="font-bold">GST &amp; Account Verification Required:</strong> Commercial unit pricing and certified TDS &amp; COA downloads unlock automatically once your B2B entity verification is approved.
+                          <strong className="font-bold">GST &amp; Account Verification Required:</strong> Commercial unit pricing and certified TDS, COA &amp; SDS downloads unlock automatically once your B2B entity verification is approved.
                         </>
                       )}
                     </p>
@@ -973,7 +1032,7 @@ export function BusinessProfileClient({ business: b }: BusinessProfileClientProp
                   <div className="flex items-center gap-2 text-emerald-900 font-medium">
                     <CheckCircle2 className="size-4 text-emerald-600 shrink-0" />
                     <span>
-                      <strong className="font-bold">Verified B2B Mode ({role.replace('_', ' ').toUpperCase()}):</strong> Commercial unit pricing and downloadable certified compliance files (TDS &amp; COA) are unlocked.
+                      <strong className="font-bold">Verified B2B Mode ({role.replace('_', ' ').toUpperCase()}):</strong> Commercial unit pricing and downloadable certified compliance files (TDS, COA &amp; SDS) are unlocked.
                     </span>
                   </div>
                 </div>
@@ -989,7 +1048,7 @@ export function BusinessProfileClient({ business: b }: BusinessProfileClientProp
                       <th className="p-3">MOQ &amp; Batch</th>
                       <th className="p-3">Lead Time</th>
                       <th className="p-3">Price / Currency</th>
-                      <th className="p-3">Technical Docs (TDS / COA)</th>
+                      <th className="p-3">Technical Docs (TDS / COA / SDS)</th>
                       <th className="p-3 text-right">Actions</th>
                     </tr>
                   </thead>
@@ -1001,9 +1060,8 @@ export function BusinessProfileClient({ business: b }: BusinessProfileClientProp
                         </td>
                       </tr>
                     ) : (
-                      filteredCatalogProducts.map((prod) => {
-                        const hasTds = Boolean(prod.hasTds || prod.technicalDataSheetDoc);
-                        const hasCoa = Boolean(prod.hasCoa || prod.coaDoc);
+                      productsPagination.paginatedItems.map((prod) => {
+                        const productDocs = getProductDocDescriptors(prod);
 
                         return (
                           <tr key={prod.id} className="hover:bg-slate-50/70 transition-colors">
@@ -1070,79 +1128,56 @@ export function BusinessProfileClient({ business: b }: BusinessProfileClientProp
 
                             <td className="p-3">
                               <div className="flex items-center gap-1.5 flex-wrap">
-                                {/* TDS Pill */}
-                                {isGatedViewer && hasTds ? (
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      toast.info('Access Restricted to Verified B2B Accounts', {
-                                        description: isVisitor
-                                          ? 'Please sign in with an approved B2B account to download Technical Data Sheets (TDS).'
-                                          : 'Complete GST and entity verification to unlock TDS downloads.',
-                                      })
-                                    }
-                                    className="px-2.5 py-1 rounded-full bg-slate-100 hover:bg-slate-200 text-[10px] font-semibold text-slate-600 border border-slate-200 flex items-center gap-1 transition-colors cursor-pointer"
-                                    title="Verified B2B required to download TDS"
-                                  >
-                                    <Lock className="size-2.5 text-slate-400" />
-                                    <span>TDS</span>
-                                  </button>
-                                ) : prod.technicalDataSheetDoc ? (
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      handleDownloadProductDoc(
-                                        prod.technicalDataSheetDoc,
-                                        'Technical Data Sheet (TDS)'
-                                      )
-                                    }
-                                    className="px-2.5 py-1 rounded-full bg-emerald-50 text-[10px] font-bold text-emerald-800 hover:bg-emerald-100 border border-emerald-300 flex items-center gap-1.5 transition-all shadow-2xs group cursor-pointer"
-                                    title={`Download TDS: ${prod.technicalDataSheetDoc}`}
-                                  >
-                                    <FileText className="size-3 text-emerald-600 group-hover:scale-110 transition-transform" />
-                                    <span>TDS</span>
-                                    <span className="size-1.5 rounded-full bg-emerald-500 inline-block" />
-                                  </button>
-                                ) : (
-                                  <span className="text-[10px] text-slate-400 italic">TDS N/A</span>
-                                )}
+                                {productDocs.map((doc) => {
+                                  if (isGatedViewer && doc.hasDoc) {
+                                    return (
+                                      <button
+                                        key={doc.key}
+                                        type="button"
+                                        onClick={() =>
+                                          toast.info('Access Restricted to Verified B2B Accounts', {
+                                            description: isVisitor
+                                              ? `Please sign in with an approved B2B account to download ${doc.fullLabel}.`
+                                              : `Complete GST and entity verification to unlock ${doc.shortLabel} downloads.`,
+                                          })
+                                        }
+                                        className="px-2.5 py-1 rounded-full bg-slate-100 hover:bg-slate-200 text-[10px] font-semibold text-slate-600 border border-slate-200 flex items-center gap-1 transition-colors cursor-pointer"
+                                        title={`Verified B2B required to download ${doc.shortLabel}`}
+                                      >
+                                        <Lock className="size-2.5 text-slate-400" />
+                                        <span>{doc.shortLabel}</span>
+                                      </button>
+                                    );
+                                  }
 
-                                {/* COA Pill */}
-                                {isGatedViewer && hasCoa ? (
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      toast.info('Access Restricted to Verified B2B Accounts', {
-                                        description: isVisitor
-                                          ? 'Please sign in with an approved B2B account to download Certificates of Analysis (COA).'
-                                          : 'Complete GST and entity verification to unlock COA downloads.',
-                                      })
-                                    }
-                                    className="px-2.5 py-1 rounded-full bg-slate-100 hover:bg-slate-200 text-[10px] font-semibold text-slate-600 border border-slate-200 flex items-center gap-1 transition-colors cursor-pointer"
-                                    title="Verified B2B required to download COA"
-                                  >
-                                    <Lock className="size-2.5 text-slate-400" />
-                                    <span>COA</span>
-                                  </button>
-                                ) : prod.coaDoc ? (
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      handleDownloadProductDoc(
-                                        prod.coaDoc,
-                                        'Certificate of Analysis (COA)'
-                                      )
-                                    }
-                                    className="px-2.5 py-1 rounded-full bg-blue-50 text-[10px] font-bold text-blue-800 hover:bg-blue-100 border border-blue-300 flex items-center gap-1.5 transition-all shadow-2xs group cursor-pointer"
-                                    title={`Download COA: ${prod.coaDoc}`}
-                                  >
-                                    <CheckCircle2 className="size-3 text-blue-600 group-hover:scale-110 transition-transform" />
-                                    <span>COA</span>
-                                    <span className="size-1.5 rounded-full bg-blue-500 inline-block" />
-                                  </button>
-                                ) : (
-                                  <span className="text-[10px] text-slate-400 italic">COA N/A</span>
-                                )}
+                                  if (doc.docPath) {
+                                    return (
+                                      <button
+                                        key={doc.key}
+                                        type="button"
+                                        onClick={() =>
+                                          handleDownloadProductDoc(doc.docPath, doc.fullLabel)
+                                        }
+                                        className={`px-2.5 py-1 rounded-full text-[10px] font-bold border flex items-center gap-1.5 transition-all shadow-2xs group cursor-pointer ${doc.tableClass}`}
+                                        title={`Download ${doc.shortLabel}: ${doc.docPath}`}
+                                      >
+                                        {doc.key === 'coa' ? (
+                                          <CheckCircle2 className={`size-3 ${doc.iconColorClass} group-hover:scale-110 transition-transform`} />
+                                        ) : (
+                                          <FileText className={`size-3 ${doc.iconColorClass} group-hover:scale-110 transition-transform`} />
+                                        )}
+                                        <span>{doc.shortLabel}</span>
+                                        <span className={`size-1.5 rounded-full inline-block ${doc.dotClass}`} />
+                                      </button>
+                                    );
+                                  }
+
+                                  return (
+                                    <span key={doc.key} className="text-[10px] text-slate-400 italic">
+                                      {doc.shortLabel} N/A
+                                    </span>
+                                  );
+                                })}
                               </div>
                             </td>
 
@@ -1192,6 +1227,19 @@ export function BusinessProfileClient({ business: b }: BusinessProfileClientProp
                   </tbody>
                 </table>
               </div>
+
+              {filteredCatalogProducts.length > 0 && (
+                <Pagination
+                  page={productsPagination.page}
+                  totalPages={productsPagination.totalPages}
+                  totalItems={productsPagination.totalItems}
+                  pageSize={productsPagination.pageSize}
+                  onPageChange={productsPagination.setPage}
+                  onPageSizeChange={productsPagination.setPageSize}
+                  pageSizeOptions={[5, 10, 20, 50]}
+                  itemLabel="products"
+                />
+              )}
 
               {/* High-Level Manufacturing Capability Keywords */}
               <div className="pt-4 border-t border-slate-100">
@@ -1310,67 +1358,47 @@ export function BusinessProfileClient({ business: b }: BusinessProfileClientProp
                 <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
                   <span className="text-slate-400 uppercase text-[10px] font-bold block">Technical &amp; Compliance Documents</span>
                   <div className="flex gap-2 flex-wrap">
-                    {/* TDS */}
-                    {isGatedViewer &&
-                    (selectedProductForModal.hasTds || selectedProductForModal.technicalDataSheetDoc) ? (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setSelectedProductForModal(null);
-                          toast.info('Verified B2B account required to download certified TDS documents');
-                        }}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-white border border-slate-200 text-slate-600 hover:bg-slate-100 cursor-pointer"
-                      >
-                        <Lock className="size-3 text-slate-400" /> TDS Document ({gatedText})
-                      </button>
-                    ) : selectedProductForModal.technicalDataSheetDoc ? (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          handleDownloadProductDoc(
-                            selectedProductForModal.technicalDataSheetDoc,
-                            'Technical Data Sheet (TDS)'
-                          )
-                        }
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold bg-primary-50 border border-primary-200 text-primary-800 hover:bg-primary-100 cursor-pointer"
-                      >
-                        <FileText className="size-3.5 text-primary-700" />
-                        Download TDS PDF
-                      </button>
-                    ) : (
-                      <span className="text-xs text-slate-400">No TDS attached</span>
-                    )}
+                    {getProductDocDescriptors(selectedProductForModal).map((doc) => {
+                      if (isGatedViewer && doc.hasDoc) {
+                        return (
+                          <button
+                            key={doc.key}
+                            type="button"
+                            onClick={() => {
+                              setSelectedProductForModal(null);
+                              toast.info(`Verified B2B account required to download ${doc.fullLabel}`);
+                            }}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-white border border-slate-200 text-slate-600 hover:bg-slate-100 cursor-pointer"
+                          >
+                            <Lock className="size-3 text-slate-400" /> {doc.shortLabel} Document ({gatedText})
+                          </button>
+                        );
+                      }
 
-                    {/* COA */}
-                    {isGatedViewer &&
-                    (selectedProductForModal.hasCoa || selectedProductForModal.coaDoc) ? (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setSelectedProductForModal(null);
-                          toast.info('Verified B2B account required to download certified COA documents');
-                        }}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-white border border-slate-200 text-slate-600 hover:bg-slate-100 cursor-pointer"
-                      >
-                        <Lock className="size-3 text-slate-400" /> COA Document ({gatedText})
-                      </button>
-                    ) : selectedProductForModal.coaDoc ? (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          handleDownloadProductDoc(
-                            selectedProductForModal.coaDoc,
-                            'Certificate of Analysis (COA)'
-                          )
-                        }
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold bg-emerald-50 border border-emerald-200 text-emerald-800 hover:bg-emerald-100 cursor-pointer"
-                      >
-                        <ShieldCheck className="size-3.5 text-emerald-700" />
-                        Download COA PDF
-                      </button>
-                    ) : (
-                      <span className="text-xs text-slate-400">No COA attached</span>
-                    )}
+                      if (doc.docPath) {
+                        return (
+                          <button
+                            key={doc.key}
+                            type="button"
+                            onClick={() => handleDownloadProductDoc(doc.docPath, doc.fullLabel)}
+                            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold border cursor-pointer ${doc.modalClass}`}
+                          >
+                            {doc.key === 'coa' ? (
+                              <ShieldCheck className="size-3.5 text-emerald-700" />
+                            ) : (
+                              <FileText className={`size-3.5 ${doc.iconColorClass}`} />
+                            )}
+                            Download {doc.shortLabel} PDF
+                          </button>
+                        );
+                      }
+
+                      return (
+                        <span key={doc.key} className="text-xs text-slate-400">
+                          No {doc.shortLabel} attached
+                        </span>
+                      );
+                    })}
                   </div>
                 </div>
 

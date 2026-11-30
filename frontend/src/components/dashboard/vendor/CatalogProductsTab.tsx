@@ -32,6 +32,76 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 
+type ProductDocType = 'TDS' | 'COA' | 'SDS';
+type ProductDocField = 'technicalDataSheetDoc' | 'coaDoc' | 'sdsDoc';
+
+const PRODUCT_DOC_META: Record<
+  ProductDocType,
+  {
+    field: ProductDocField;
+    uploadKey: 'tds' | 'coa' | 'sds';
+    label: string;
+    uploadPrompt: string;
+    sampleSuffix: string;
+    badgeClass: string;
+    dotClass: string;
+    iconClass: string;
+    missingHoverClass: string;
+    slotBoxClass: string;
+    slotTitleClass: string;
+    slotFileClass: string;
+    modalIconBoxClass: string;
+  }
+> = {
+  TDS: {
+    field: 'technicalDataSheetDoc',
+    uploadKey: 'tds',
+    label: 'Technical Data Sheet (TDS)',
+    uploadPrompt: 'Upload Technical Data Sheet (PDF)',
+    sampleSuffix: 'TDS_AeroGrade_Spec.pdf',
+    badgeClass: 'bg-emerald-50 text-emerald-800 hover:bg-emerald-100 border-emerald-300',
+    dotClass: 'bg-emerald-500',
+    iconClass: 'text-emerald-600',
+    missingHoverClass: 'hover:bg-emerald-50 hover:text-emerald-700 hover:border-emerald-300',
+    slotBoxClass: 'bg-emerald-50 border-emerald-200',
+    slotTitleClass: 'text-emerald-700',
+    slotFileClass: 'text-emerald-950',
+    modalIconBoxClass: 'bg-emerald-100 text-emerald-700 border border-emerald-200',
+  },
+  COA: {
+    field: 'coaDoc',
+    uploadKey: 'coa',
+    label: 'Certificate of Analysis (COA)',
+    uploadPrompt: 'Upload Certificate of Analysis (PDF)',
+    sampleSuffix: 'COA_Batch_2026_Inspection.pdf',
+    badgeClass: 'bg-blue-50 text-blue-800 hover:bg-blue-100 border-blue-300',
+    dotClass: 'bg-blue-500',
+    iconClass: 'text-blue-600',
+    missingHoverClass: 'hover:bg-blue-50 hover:text-blue-700 hover:border-blue-300',
+    slotBoxClass: 'bg-blue-50 border-blue-200',
+    slotTitleClass: 'text-blue-700',
+    slotFileClass: 'text-blue-950',
+    modalIconBoxClass: 'bg-blue-100 text-blue-700 border border-blue-200',
+  },
+  SDS: {
+    field: 'sdsDoc',
+    uploadKey: 'sds',
+    label: 'Safety Data Sheet (SDS)',
+    uploadPrompt: 'Upload Safety Data Sheet (PDF)',
+    sampleSuffix: 'SDS_Safety_Data_Sheet.pdf',
+    badgeClass: 'bg-amber-50 text-amber-800 hover:bg-amber-100 border-amber-300',
+    dotClass: 'bg-amber-500',
+    iconClass: 'text-amber-600',
+    missingHoverClass: 'hover:bg-amber-50 hover:text-amber-700 hover:border-amber-300',
+    slotBoxClass: 'bg-amber-50 border-amber-200',
+    slotTitleClass: 'text-amber-700',
+    slotFileClass: 'text-amber-950',
+    modalIconBoxClass: 'bg-amber-100 text-amber-700 border border-amber-200',
+  },
+};
+
+const PRODUCT_DOC_ORDER: ProductDocType[] = ['TDS', 'COA', 'SDS'];
+
 interface CatalogProductsTabProps {
   products: ProductCatalogItem[];
   onUpdateProducts: (products: ProductCatalogItem[]) => void;
@@ -49,18 +119,18 @@ export function CatalogProductsTab({ products, onUpdateProducts }: CatalogProduc
   // Document Inspection modal state
   const [viewingDoc, setViewingDoc] = useState<{
     product: ProductCatalogItem;
-    type: 'TDS' | 'COA';
+    type: ProductDocType;
     fileName: string;
   } | null>(null);
 
   // Quick Upload modal for an existing product
   const [quickUpload, setQuickUpload] = useState<{
     product: ProductCatalogItem;
-    type: 'TDS' | 'COA';
+    type: ProductDocType;
   } | null>(null);
   const [quickUploadFileName, setQuickUploadFileName] = useState('');
   const [quickUploadFile, setQuickUploadFile] = useState<File | null>(null);
-  const [uploadingDocType, setUploadingDocType] = useState<'TDS' | 'COA' | null>(null);
+  const [uploadingDocType, setUploadingDocType] = useState<ProductDocType | null>(null);
 
   // Add/Edit Product form state
   const [newItem, setNewItem] = useState<Partial<ProductCatalogItem>>({
@@ -79,11 +149,13 @@ export function CatalogProductsTab({ products, onUpdateProducts }: CatalogProduc
     sampleAvailability: 'Available Free',
     technicalDataSheetDoc: '',
     coaDoc: '',
+    sdsDoc: '',
     images: [],
   });
 
   const tdsInputRef = useRef<HTMLInputElement>(null);
   const coaInputRef = useRef<HTMLInputElement>(null);
+  const sdsInputRef = useRef<HTMLInputElement>(null);
   const quickUploadInputRef = useRef<HTMLInputElement>(null);
   const imageInputRef = useRef<HTMLInputElement>(null);
   const [uploadingImage, setUploadingImage] = useState(false);
@@ -98,7 +170,7 @@ export function CatalogProductsTab({ products, onUpdateProducts }: CatalogProduc
         (p.hsnCode || '').toLowerCase().includes(q) ||
         (p.specifications || '').toLowerCase().includes(q);
       const matchesType = typeFilter === 'all' || (p.type || 'Product') === typeFilter;
-      const hasAllKeyDocs = Boolean(p.technicalDataSheetDoc && p.coaDoc);
+      const hasAllKeyDocs = Boolean(p.technicalDataSheetDoc && p.coaDoc && p.sdsDoc);
       const matchesDocs =
         docFilter === 'all' ||
         (docFilter === 'with_docs' && hasAllKeyDocs) ||
@@ -126,6 +198,7 @@ export function CatalogProductsTab({ products, onUpdateProducts }: CatalogProduc
       sampleAvailability: 'Available Free',
       technicalDataSheetDoc: '',
       coaDoc: '',
+      sdsDoc: '',
       images: [],
     });
     setEditingProduct(null);
@@ -161,6 +234,7 @@ export function CatalogProductsTab({ products, onUpdateProducts }: CatalogProduc
       targetMarkets: prod.targetMarkets,
       technicalDataSheetDoc: prod.technicalDataSheetDoc || '',
       coaDoc: prod.coaDoc || '',
+      sdsDoc: prod.sdsDoc || '',
       images: vendorService.normalizeImageArray(prod.images || (prod as any).productPhotos),
     });
     setShowAddModal(true);
@@ -262,6 +336,7 @@ export function CatalogProductsTab({ products, onUpdateProducts }: CatalogProduc
       targetMarkets: newItem.targetMarkets || 'India, Global',
       technicalDataSheetDoc: newItem.technicalDataSheetDoc?.trim() || null,
       coaDoc: newItem.coaDoc?.trim() || null,
+      sdsDoc: newItem.sdsDoc?.trim() || null,
       images:
         newItem.images && newItem.images.length > 0
           ? newItem.images
@@ -287,6 +362,7 @@ export function CatalogProductsTab({ products, onUpdateProducts }: CatalogProduc
           id: savedId,
           technicalDataSheetDoc: payload.technicalDataSheetDoc || undefined,
           coaDoc: payload.coaDoc || undefined,
+          sdsDoc: payload.sdsDoc || undefined,
         };
 
         const updatedList = products.map((p) => (p.id === editingProduct.id ? updatedProduct : p));
@@ -306,13 +382,17 @@ export function CatalogProductsTab({ products, onUpdateProducts }: CatalogProduc
         id: created?.id ? String(created.id) : `PRD-${Date.now()}`,
         technicalDataSheetDoc: payload.technicalDataSheetDoc || undefined,
         coaDoc: payload.coaDoc || undefined,
+        sdsDoc: payload.sdsDoc || undefined,
       };
 
       onUpdateProducts([...products, item]);
       setShowAddModal(false);
       resetNewItem();
 
-      const docCount = (item.technicalDataSheetDoc ? 1 : 0) + (item.coaDoc ? 1 : 0);
+      const docCount =
+        (item.technicalDataSheetDoc ? 1 : 0) +
+        (item.coaDoc ? 1 : 0) +
+        (item.sdsDoc ? 1 : 0);
       toast.success('Product saved to commercial catalog.', {
         description: docCount > 0 ? `${docCount} technical compliance document(s) attached.` : 'Persisted in database.',
       });
@@ -354,26 +434,19 @@ export function CatalogProductsTab({ products, onUpdateProducts }: CatalogProduc
   }
 
   // Handle file selection in Add Product form
-  async function handleFileSelect(e: React.ChangeEvent<HTMLInputElement>, type: 'TDS' | 'COA') {
+  async function handleFileSelect(e: React.ChangeEvent<HTMLInputElement>, type: ProductDocType) {
     const file = e.target.files?.[0];
     if (!file) return;
 
+    const meta = PRODUCT_DOC_META[type];
     setUploadingDocType(type);
     try {
-      const res = await vendorService.uploadProductDocument(
-        file,
-        type === 'TDS' ? 'tds' : 'coa'
-      );
+      const res = await vendorService.uploadProductDocument(file, meta.uploadKey);
       const uploadedPath =
         res?.data?.path || res?.data?.url || res?.path || res?.url || file.name;
 
-      if (type === 'TDS') {
-        setNewItem((prev) => ({ ...prev, technicalDataSheetDoc: String(uploadedPath) }));
-        toast.success(`TDS uploaded: ${file.name}`);
-      } else {
-        setNewItem((prev) => ({ ...prev, coaDoc: String(uploadedPath) }));
-        toast.success(`COA uploaded: ${file.name}`);
-      }
+      setNewItem((prev) => ({ ...prev, [meta.field]: String(uploadedPath) }));
+      toast.success(`${type} uploaded: ${file.name}`);
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Failed to upload document.';
       toast.error(`${type} Upload Failed`, { description: msg });
@@ -390,23 +463,21 @@ export function CatalogProductsTab({ products, onUpdateProducts }: CatalogProduc
       return;
     }
 
+    const meta = PRODUCT_DOC_META[quickUpload.type];
     setUploadingDocType(quickUpload.type);
     try {
       let storedDocValue = quickUploadFileName.trim();
       if (quickUploadFile) {
         const res = await vendorService.uploadProductDocument(
           quickUploadFile,
-          quickUpload.type === 'TDS' ? 'tds' : 'coa'
+          meta.uploadKey
         );
         storedDocValue = String(
           res?.data?.path || res?.data?.url || res?.path || res?.url || quickUploadFile.name
         );
       }
 
-      const docField =
-        quickUpload.type === 'TDS'
-          ? { technicalDataSheetDoc: storedDocValue }
-          : { coaDoc: storedDocValue };
+      const docField = { [meta.field]: storedDocValue };
 
       if (/^\d+$/.test(String(quickUpload.product.id))) {
         await vendorService.updateProduct(quickUpload.product.id, docField);
@@ -420,7 +491,7 @@ export function CatalogProductsTab({ products, onUpdateProducts }: CatalogProduc
       });
 
       onUpdateProducts(updated);
-      toast.success(`${quickUpload.type === 'TDS' ? 'Technical Data Sheet (TDS)' : 'Certificate of Analysis (COA)'} attached!`, {
+      toast.success(`${meta.label} attached!`, {
         description: `Attached to ${quickUpload.product.name}.`,
       });
       setQuickUpload(null);
@@ -435,19 +506,16 @@ export function CatalogProductsTab({ products, onUpdateProducts }: CatalogProduc
   }
 
   // Remove document from a product
-  async function handleDetachDoc(productId: string, type: 'TDS' | 'COA') {
-    const docField = type === 'TDS' ? { technicalDataSheetDoc: null } : { coaDoc: null };
+  async function handleDetachDoc(productId: string, type: ProductDocType) {
+    const meta = PRODUCT_DOC_META[type];
     try {
       if (/^\d+$/.test(String(productId))) {
-        await vendorService.updateProduct(productId, docField);
+        await vendorService.updateProduct(productId, { [meta.field]: null });
       }
 
       const updated = products.map((p) => {
         if (p.id === productId) {
-          return {
-            ...p,
-            ...(type === 'TDS' ? { technicalDataSheetDoc: undefined } : { coaDoc: undefined }),
-          };
+          return { ...p, [meta.field]: undefined };
         }
         return p;
       });
@@ -480,7 +548,7 @@ export function CatalogProductsTab({ products, onUpdateProducts }: CatalogProduc
                 </span>
               </div>
               <p className="text-xs text-slate-500 mt-0.5 max-w-xl">
-                Products visible to corporate buyers with audited Technical Data Sheets (TDS) and Certificates of Analysis (COA)
+                Products visible to corporate buyers with audited Technical Data Sheets (TDS), Certificates of Analysis (COA), and Safety Data Sheets (SDS)
               </p>
             </div>
           </div>
@@ -525,8 +593,8 @@ export function CatalogProductsTab({ products, onUpdateProducts }: CatalogProduc
               className="rounded-xl border border-slate-200 bg-white px-2.5 py-2 text-xs font-semibold text-slate-700 focus:outline-none focus:ring-2 focus:ring-primary-500/20"
             >
               <option value="all">All Docs</option>
-              <option value="with_docs">TDS &amp; COA Ready</option>
-              <option value="missing_docs">Missing TDS/COA</option>
+              <option value="with_docs">TDS, COA &amp; SDS Ready</option>
+              <option value="missing_docs">Missing TDS/COA/SDS</option>
             </select>
 
             <div className="flex items-center gap-2 shrink-0">
@@ -560,7 +628,7 @@ export function CatalogProductsTab({ products, onUpdateProducts }: CatalogProduc
                 <th className="p-3">MOQ &amp; Batch</th>
                 <th className="p-3">Lead Time</th>
                 <th className="p-3">Price / Currency</th>
-                <th className="p-3">Technical Docs (TDS / COA)</th>
+                <th className="p-3">Technical Docs (TDS / COA / SDS)</th>
                 <th className="p-3 text-right">Actions</th>
               </tr>
             </thead>
@@ -568,14 +636,11 @@ export function CatalogProductsTab({ products, onUpdateProducts }: CatalogProduc
               {filteredProducts.length === 0 ? (
                 <tr>
                   <td colSpan={7} className="p-8 text-center text-slate-400 text-xs">
-                    No matching catalog products found. Click &quot;Add Product&quot; to register items with engineering TDS &amp; COA reports.
+                    No matching catalog products found. Click &quot;Add Product&quot; to register items with engineering TDS, COA &amp; SDS reports.
                   </td>
                 </tr>
               ) : (
                 productsPagination.paginatedItems.map((p) => {
-                  const hasTds = Boolean(p.technicalDataSheetDoc);
-                  const hasCoa = Boolean(p.coaDoc);
-
                   return (
                     <tr key={p.id} className="hover:bg-slate-50/70 transition-colors">
                       <td className="p-3 max-w-sm">
@@ -616,69 +681,52 @@ export function CatalogProductsTab({ products, onUpdateProducts }: CatalogProduc
                       </td>
                       <td className="p-3">
                         <div className="flex items-center gap-1.5 flex-wrap">
-                          {/* TDS Badge */}
-                          {hasTds ? (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setViewingDoc({
-                                  product: p,
-                                  type: 'TDS',
-                                  fileName: p.technicalDataSheetDoc!,
-                                })
-                              }
-                              className="px-2.5 py-1 rounded-full bg-emerald-50 text-[10px] font-bold text-emerald-800 hover:bg-emerald-100 border border-emerald-300 flex items-center gap-1.5 transition-all shadow-2xs group"
-                              title={`View Audited TDS: ${p.technicalDataSheetDoc}`}
-                            >
-                              <FileText className="size-3 text-emerald-600 group-hover:scale-110 transition-transform" />
-                              <span>TDS</span>
-                              <span className="size-1.5 rounded-full bg-emerald-500 inline-block" />
-                            </button>
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setQuickUpload({ product: p, type: 'TDS' });
-                                setQuickUploadFileName(`${p.name.replace(/\s+/g, '_')}_TDS_Rev1.pdf`);
-                              }}
-                              className="px-2 py-1 rounded-full bg-white text-[10px] font-medium text-slate-500 hover:bg-emerald-50 hover:text-emerald-700 hover:border-emerald-300 border border-dashed border-slate-300 flex items-center gap-1 transition-colors"
-                              title="Attach Technical Data Sheet (TDS)"
-                            >
-                              <Plus className="size-2.5" /> TDS
-                            </button>
-                          )}
+                          {PRODUCT_DOC_ORDER.map((docType) => {
+                            const meta = PRODUCT_DOC_META[docType];
+                            const fileValue = p[meta.field];
+                            if (fileValue) {
+                              return (
+                                <button
+                                  key={docType}
+                                  type="button"
+                                  onClick={() =>
+                                    setViewingDoc({
+                                      product: p,
+                                      type: docType,
+                                      fileName: fileValue,
+                                    })
+                                  }
+                                  className={`px-2.5 py-1 rounded-full text-[10px] font-bold border flex items-center gap-1.5 transition-all shadow-2xs group ${meta.badgeClass}`}
+                                  title={`View Audited ${docType}: ${fileValue}`}
+                                >
+                                  {docType === 'COA' ? (
+                                    <CheckCircle2 className={`size-3 ${meta.iconClass} group-hover:scale-110 transition-transform`} />
+                                  ) : (
+                                    <FileText className={`size-3 ${meta.iconClass} group-hover:scale-110 transition-transform`} />
+                                  )}
+                                  <span>{docType}</span>
+                                  <span className={`size-1.5 rounded-full inline-block ${meta.dotClass}`} />
+                                </button>
+                              );
+                            }
 
-                          {/* COA Badge */}
-                          {hasCoa ? (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setViewingDoc({
-                                  product: p,
-                                  type: 'COA',
-                                  fileName: p.coaDoc!,
-                                })
-                              }
-                              className="px-2.5 py-1 rounded-full bg-blue-50 text-[10px] font-bold text-blue-800 hover:bg-blue-100 border border-blue-300 flex items-center gap-1.5 transition-all shadow-2xs group"
-                              title={`View Audited COA: ${p.coaDoc}`}
-                            >
-                              <CheckCircle2 className="size-3 text-blue-600 group-hover:scale-110 transition-transform" />
-                              <span>COA</span>
-                              <span className="size-1.5 rounded-full bg-blue-500 inline-block" />
-                            </button>
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setQuickUpload({ product: p, type: 'COA' });
-                                setQuickUploadFileName(`${p.name.replace(/\s+/g, '_')}_COA_Batch2026.pdf`);
-                              }}
-                              className="px-2 py-1 rounded-full bg-white text-[10px] font-medium text-slate-500 hover:bg-blue-50 hover:text-blue-700 hover:border-blue-300 border border-dashed border-slate-300 flex items-center gap-1 transition-colors"
-                              title="Attach Certificate of Analysis (COA)"
-                            >
-                              <Plus className="size-2.5" /> COA
-                            </button>
-                          )}
+                            return (
+                              <button
+                                key={docType}
+                                type="button"
+                                onClick={() => {
+                                  setQuickUpload({ product: p, type: docType });
+                                  setQuickUploadFileName(
+                                    `${p.name.replace(/\s+/g, '_')}_${docType}_Rev1.pdf`
+                                  );
+                                }}
+                                className={`px-2 py-1 rounded-full bg-white text-[10px] font-medium text-slate-500 border border-dashed border-slate-300 flex items-center gap-1 transition-colors ${meta.missingHoverClass}`}
+                                title={`Attach ${meta.label}`}
+                              >
+                                <Plus className="size-2.5" /> {docType}
+                              </button>
+                            );
+                          })}
                         </div>
                       </td>
                       <td className="p-3 text-right">
@@ -734,7 +782,7 @@ export function CatalogProductsTab({ products, onUpdateProducts }: CatalogProduc
         description={
           editingProduct
             ? `Modify specifications, pricing, and compliance documents for ${editingProduct.name}`
-            : 'Specify engineering parameters, pricing, and attach verified TDS and COA technical documentation'
+            : 'Specify engineering parameters, pricing, and attach verified TDS, COA & SDS technical documentation'
         }
         size="lg"
       >
@@ -934,7 +982,7 @@ export function CatalogProductsTab({ products, onUpdateProducts }: CatalogProduc
             <div className="flex items-center justify-between">
               <span className="text-[11px] font-bold text-slate-800 flex items-center gap-1.5">
                 <ShieldCheck className="size-4 text-primary-700" />
-                Technical Compliance Documents (TDS &amp; COA)
+                Technical Compliance Documents (TDS, COA &amp; SDS)
                 <span className="text-slate-400 font-normal text-[10px]">(Optional)</span>
               </span>
 
@@ -947,8 +995,9 @@ export function CatalogProductsTab({ products, onUpdateProducts }: CatalogProduc
                     ...prev,
                     technicalDataSheetDoc: `TDS_${prefix}_AeroGrade_Spec.pdf`,
                     coaDoc: `COA_${prefix}_Batch_2026_Inspection.pdf`,
+                    sdsDoc: `SDS_${prefix}_Safety_Data_Sheet.pdf`,
                   }));
-                  toast.success('Attached sample TDS & COA reports.');
+                  toast.success('Attached sample TDS, COA & SDS reports.');
                 }}
                 className="text-[10px] font-semibold text-primary-700 hover:text-primary-800 bg-primary-50 hover:bg-primary-100 px-2 py-0.5 rounded-md border border-primary-200 transition-colors"
               >
@@ -956,94 +1005,60 @@ export function CatalogProductsTab({ products, onUpdateProducts }: CatalogProduc
               </button>
             </div>
 
-            <div className="grid gap-2.5 sm:grid-cols-2">
-              {/* TDS Slot */}
-              <input
-                type="file"
-                ref={tdsInputRef}
-                accept=".pdf,.doc,.docx"
-                onChange={(e) => handleFileSelect(e, 'TDS')}
-                className="hidden"
-              />
-              {newItem.technicalDataSheetDoc ? (
-                <div className="flex items-center justify-between rounded-xl bg-emerald-50 border border-emerald-200 px-3 py-2 text-xs">
-                  <div className="flex items-center gap-2 truncate">
-                    <FileCheck2 className="size-4 text-emerald-700 shrink-0" />
-                    <div className="truncate">
-                      <span className="text-[9px] uppercase font-bold text-emerald-700 block leading-tight">
-                        TDS Attached
-                      </span>
-                      <span className="font-mono text-emerald-950 font-semibold truncate block text-[11px]">
-                        {newItem.technicalDataSheetDoc}
-                      </span>
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setNewItem({ ...newItem, technicalDataSheetDoc: '' })}
-                    className="text-slate-400 hover:text-rose-600 p-1 ml-1"
-                    title="Remove file"
-                  >
-                    <X className="size-3.5" />
-                  </button>
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  disabled={uploadingDocType === 'TDS'}
-                  onClick={() => tdsInputRef.current?.click()}
-                  className="rounded-xl border border-dashed border-slate-300 bg-white hover:bg-slate-50 hover:border-slate-400 disabled:opacity-60 px-3 py-2.5 text-center text-xs text-slate-600 transition-colors flex items-center justify-center gap-2"
-                >
-                  <UploadCloud className="size-4 text-slate-400" />
-                  <span className="text-[11px] font-medium">
-                    {uploadingDocType === 'TDS' ? 'Uploading TDS...' : 'Upload Technical Data Sheet (PDF)'}
-                  </span>
-                </button>
-              )}
+            <div className="grid gap-2.5 sm:grid-cols-3">
+              {PRODUCT_DOC_ORDER.map((docType) => {
+                const meta = PRODUCT_DOC_META[docType];
+                const inputRef =
+                  docType === 'TDS' ? tdsInputRef : docType === 'COA' ? coaInputRef : sdsInputRef;
+                const currentVal = newItem[meta.field];
 
-              {/* COA Slot */}
-              <input
-                type="file"
-                ref={coaInputRef}
-                accept=".pdf,.doc,.docx"
-                onChange={(e) => handleFileSelect(e, 'COA')}
-                className="hidden"
-              />
-              {newItem.coaDoc ? (
-                <div className="flex items-center justify-between rounded-xl bg-blue-50 border border-blue-200 px-3 py-2 text-xs">
-                  <div className="flex items-center gap-2 truncate">
-                    <FileCheck2 className="size-4 text-blue-700 shrink-0" />
-                    <div className="truncate">
-                      <span className="text-[9px] uppercase font-bold text-blue-700 block leading-tight">
-                        COA Attached
-                      </span>
-                      <span className="font-mono text-blue-950 font-semibold truncate block text-[11px]">
-                        {newItem.coaDoc}
-                      </span>
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setNewItem({ ...newItem, coaDoc: '' })}
-                    className="text-slate-400 hover:text-rose-600 p-1 ml-1"
-                    title="Remove file"
-                  >
-                    <X className="size-3.5" />
-                  </button>
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  disabled={uploadingDocType === 'COA'}
-                  onClick={() => coaInputRef.current?.click()}
-                  className="rounded-xl border border-dashed border-slate-300 bg-white hover:bg-slate-50 hover:border-slate-400 disabled:opacity-60 px-3 py-2.5 text-center text-xs text-slate-600 transition-colors flex items-center justify-center gap-2"
-                >
-                  <UploadCloud className="size-4 text-slate-400" />
-                  <span className="text-[11px] font-medium">
-                    {uploadingDocType === 'COA' ? 'Uploading COA...' : 'Upload Certificate of Analysis (PDF)'}
-                  </span>
-                </button>
-              )}
+                return (
+                  <React.Fragment key={docType}>
+                    <input
+                      type="file"
+                      ref={inputRef}
+                      accept=".pdf,.doc,.docx"
+                      onChange={(e) => handleFileSelect(e, docType)}
+                      className="hidden"
+                    />
+                    {currentVal ? (
+                      <div className={`flex items-center justify-between rounded-xl border px-3 py-2 text-xs ${meta.slotBoxClass}`}>
+                        <div className="flex items-center gap-2 truncate">
+                          <FileCheck2 className={`size-4 shrink-0 ${meta.slotTitleClass}`} />
+                          <div className="truncate">
+                            <span className={`text-[9px] uppercase font-bold block leading-tight ${meta.slotTitleClass}`}>
+                              {docType} Attached
+                            </span>
+                            <span className={`font-mono font-semibold truncate block text-[11px] ${meta.slotFileClass}`}>
+                              {currentVal}
+                            </span>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setNewItem({ ...newItem, [meta.field]: '' })}
+                          className="text-slate-400 hover:text-rose-600 p-1 ml-1"
+                          title="Remove file"
+                        >
+                          <X className="size-3.5" />
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={uploadingDocType === docType}
+                        onClick={() => inputRef.current?.click()}
+                        className="rounded-xl border border-dashed border-slate-300 bg-white hover:bg-slate-50 hover:border-slate-400 disabled:opacity-60 px-3 py-2.5 text-center text-xs text-slate-600 transition-colors flex items-center justify-center gap-2"
+                      >
+                        <UploadCloud className="size-4 text-slate-400" />
+                        <span className="text-[11px] font-medium">
+                          {uploadingDocType === docType ? `Uploading ${docType}...` : meta.uploadPrompt}
+                        </span>
+                      </button>
+                    )}
+                  </React.Fragment>
+                );
+              })}
             </div>
           </div>
 
@@ -1076,17 +1091,13 @@ export function CatalogProductsTab({ products, onUpdateProducts }: CatalogProduc
       </Dialog>
 
       {/* ─────────────────────────────────────────────────────────────────── */}
-      {/* 2. DOCUMENT INSPECTION & AUDIT MODAL (VIEW TDS / COA)               */}
+      {/* 2. DOCUMENT INSPECTION & AUDIT MODAL (VIEW TDS / COA / SDS)         */}
       {/* ─────────────────────────────────────────────────────────────────── */}
       {viewingDoc && (
         <Dialog
           open={Boolean(viewingDoc)}
           onClose={() => setViewingDoc(null)}
-          title={
-            viewingDoc.type === 'TDS'
-              ? 'Technical Data Sheet (TDS)'
-              : 'Certificate of Analysis (COA)'
-          }
+          title={PRODUCT_DOC_META[viewingDoc.type].label}
           description={`Audited engineering documentation for ${viewingDoc.product.name}`}
           size="md"
         >
@@ -1096,16 +1107,12 @@ export function CatalogProductsTab({ products, onUpdateProducts }: CatalogProduc
               <div className="flex items-start justify-between gap-3 border-b border-slate-100 pb-3">
                 <div className="flex items-center gap-3">
                   <div
-                    className={`size-11 rounded-xl grid place-items-center shrink-0 ${
-                      viewingDoc.type === 'TDS'
-                        ? 'bg-emerald-100 text-emerald-700 border border-emerald-200'
-                        : 'bg-blue-100 text-blue-700 border border-blue-200'
-                    }`}
+                    className={`size-11 rounded-xl grid place-items-center shrink-0 ${PRODUCT_DOC_META[viewingDoc.type].modalIconBoxClass}`}
                   >
-                    {viewingDoc.type === 'TDS' ? (
-                      <FileText className="size-6" />
-                    ) : (
+                    {viewingDoc.type === 'COA' ? (
                       <CheckCircle2 className="size-6" />
+                    ) : (
+                      <FileText className="size-6" />
                     )}
                   </div>
                   <div>
@@ -1242,7 +1249,7 @@ export function CatalogProductsTab({ products, onUpdateProducts }: CatalogProduc
             setQuickUploadFileName('');
             setQuickUploadFile(null);
           }}
-          title={`Attach ${quickUpload.type === 'TDS' ? 'Technical Data Sheet (TDS)' : 'Certificate of Analysis (COA)'}`}
+          title={`Attach ${PRODUCT_DOC_META[quickUpload.type].label}`}
           description={`Upload technical compliance document for ${quickUpload.product.name}`}
           size="md"
         >
@@ -1263,7 +1270,7 @@ export function CatalogProductsTab({ products, onUpdateProducts }: CatalogProduc
                 <Input
                   value={quickUploadFileName}
                   onChange={(e) => setQuickUploadFileName(e.target.value)}
-                  placeholder="e.g. TDS_Flanges_SS316L_Rev3.pdf"
+                  placeholder={`e.g. ${PRODUCT_DOC_META[quickUpload.type].sampleSuffix}`}
                   className="text-xs font-mono"
                 />
                 <input

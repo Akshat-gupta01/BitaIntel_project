@@ -31,6 +31,10 @@ import { toast } from 'sonner';
 interface CertificationsQualityTabProps {
   certifications: QualityCertificateRecord[];
   onUpdateCertifications: (certs: QualityCertificateRecord[]) => void;
+  onScoreSync?: (
+    updatedTrustScore?: number,
+    scoreBreakdown?: Array<{ key: string; factor: string; weight: string; maxPoints: number; score: number; dimensionScore: number; desc: string }>
+  ) => void;
   testingCapabilities: string;
   qualityAssuranceProcedures: string;
 }
@@ -38,6 +42,7 @@ interface CertificationsQualityTabProps {
 export function CertificationsQualityTab({
   certifications,
   onUpdateCertifications,
+  onScoreSync,
   testingCapabilities,
   qualityAssuranceProcedures,
 }: CertificationsQualityTabProps) {
@@ -169,13 +174,20 @@ export function CertificationsQualityTab({
     if (editingCert) {
       if (/^\d+$/.test(editingCert.id)) {
         try {
-          await vendorService.updateCertification(Number(editingCert.id), payload);
+          const res: any = await vendorService.updateCertification(Number(editingCert.id), payload);
+          const updatedScore = res?.data?.updatedTrustScore ?? res?.updatedTrustScore;
+          const updatedBreakdown = res?.data?.scoreBreakdown ?? res?.scoreBreakdown;
+          onScoreSync?.(
+            typeof updatedScore === 'number' ? updatedScore : undefined,
+            Array.isArray(updatedBreakdown) ? updatedBreakdown : undefined
+          );
           toast.success('Certificate Updated in Database', {
             description: `${payload.certificateType} updated in certifications table.`,
           });
         } catch (err: any) {
           console.error('Update cert error:', err);
           toast.error('Failed to update certificate', { description: err.message });
+          return;
         }
       } else {
         toast.info('Certificate Updated Locally', { description: payload.certificateNumber });
@@ -204,16 +216,25 @@ export function CertificationsQualityTab({
 
     let assignedId = `CERT-${Date.now()}`;
     try {
-      const res = await vendorService.addCertification(payload);
+      const res: any = await vendorService.addCertification(payload);
       if (res?.data?.certification?.id) {
         assignedId = String(res.data.certification.id);
       }
+      const updatedScore = res?.data?.updatedTrustScore ?? res?.updatedTrustScore;
+      const updatedBreakdown = res?.data?.scoreBreakdown ?? res?.scoreBreakdown;
+      onScoreSync?.(
+        typeof updatedScore === 'number' ? updatedScore : undefined,
+        Array.isArray(updatedBreakdown) ? updatedBreakdown : undefined
+      );
       toast.success('Quality Certificate Saved to Database', {
         description: `${payload.certificateType} stored in certifications table.`,
       });
     } catch (err: any) {
-      console.warn('Backend certification save note:', err.message);
-      toast.info('Certificate added locally.');
+      console.error('Backend certification save error:', err);
+      toast.error('Failed to save certificate', {
+        description: err?.message || 'Could not persist certificate to server.',
+      });
+      return;
     }
 
     const item: QualityCertificateRecord = {
@@ -233,16 +254,25 @@ export function CertificationsQualityTab({
   }
 
   async function handleRemoveCert(id: string) {
-    onUpdateCertifications(certifications.filter((c) => c.id !== id));
     if (/^\d+$/.test(id)) {
       try {
-        await vendorService.deleteCertification(Number(id));
+        const res: any = await vendorService.deleteCertification(Number(id));
+        onUpdateCertifications(certifications.filter((c) => c.id !== id));
+        const updatedScore = res?.data?.updatedTrustScore ?? res?.updatedTrustScore;
+        const updatedBreakdown = res?.data?.scoreBreakdown ?? res?.scoreBreakdown;
+        onScoreSync?.(
+          typeof updatedScore === 'number' ? updatedScore : undefined,
+          Array.isArray(updatedBreakdown) ? updatedBreakdown : undefined
+        );
         toast.success('Certificate removed from database.');
         return;
       } catch (err: any) {
-        console.warn('Backend delete cert error:', err.message);
+        console.error('Backend delete cert error:', err);
+        toast.error('Failed to delete certificate', { description: err?.message });
+        return;
       }
     }
+    onUpdateCertifications(certifications.filter((c) => c.id !== id));
     toast.info('Certificate removed.');
   }
 

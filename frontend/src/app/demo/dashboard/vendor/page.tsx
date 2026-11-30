@@ -2431,6 +2431,14 @@ export default function VendorDashboardPage() {
                     };
                     setDossier(updated);
                   }}
+                  onScoreSync={(updatedScore, updatedBreakdown) => {
+                    if (typeof updatedScore === 'number') {
+                      setBackendScore(updatedScore);
+                    }
+                    if (Array.isArray(updatedBreakdown)) {
+                      setScoreBreakdown(updatedBreakdown);
+                    }
+                  }}
                   testingCapabilities={dossier.step4.testingCapabilities}
                   qualityAssuranceProcedures={dossier.step4.qualityAssuranceProcedures}
                 />
@@ -2628,6 +2636,15 @@ export default function VendorDashboardPage() {
                         );
                         return [newDoc, ...filtered];
                       });
+                      const docResData = (res?.data && typeof res.data === 'object'
+                        ? (res.data as { updatedTrustScore?: number; scoreBreakdown?: Array<{ key: string; factor: string; weight: string; maxPoints: number; score: number; dimensionScore: number; desc: string }> })
+                        : undefined);
+                      if (typeof docResData?.updatedTrustScore === 'number') {
+                        setBackendScore(docResData.updatedTrustScore);
+                      }
+                      if (Array.isArray(docResData?.scoreBreakdown)) {
+                        setScoreBreakdown(docResData.scoreBreakdown);
+                      }
                       setSelectedUploadFile(null);
                       if (vaultFileInputRef.current) {
                         vaultFileInputRef.current.value = '';

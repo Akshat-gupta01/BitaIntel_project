@@ -37,9 +37,22 @@ import {
   computeAndSaveBusinessTrustScore,
   buildVendorAuditData,
   calculateDimensions,
+  calculateFinalScore,
   formatScoreBreakdown,
 } from "../services/scoring.service.js";
 import { createNotification } from "../services/notification.service.js";
+
+/**
+ * Helper: Safely recalculates and persists Trust Score without breaking primary mutations.
+ */
+async function recomputeTrustScoreSafely(businessId: number) {
+  try {
+    return await computeAndSaveBusinessTrustScore(businessId);
+  } catch (err) {
+    console.warn(`Could not recompute trust score for business #${businessId}:`, err);
+    return null;
+  }
+}
 
 /**
  * 1. GET /api/v1/vendor/profile
@@ -149,20 +162,6 @@ export async function getProfile(req: Request, res: Response) {
       return sendError(res, "Business profile not found. Please create one.", 404, "ERR_NOT_FOUND");
     }
 
-    if (Number(business.score) === 0) {
-      try {
-        const scoring = await computeAndSaveBusinessTrustScore(business.id);
-        if (scoring) {
-          business.score = scoring.score;
-          business.level = scoring.level;
-          business.badge = scoring.badge;
-        }
-      } catch (scoreErr) {
-        console.warn("Could not compute profile trust score:", scoreErr);
-      }
-    }
-
-    const bJson: any = business.toJSON();
     // Compute live 7-dimension score breakdown from loaded entities
     const liveAuditData = buildVendorAuditData({
       business,
@@ -172,7 +171,20 @@ export async function getProfile(req: Request, res: Response) {
       certs: (business as any).certifications || [],
       banking: (business as any).bankingDetails || null,
     });
-    bJson.scoreBreakdown = formatScoreBreakdown(calculateDimensions(liveAuditData));
+    const liveDimensions = calculateDimensions(liveAuditData);
+    const liveScore = calculateFinalScore(liveDimensions);
+
+    if (Number(business.score) !== liveScore) {
+      const scoring = await recomputeTrustScoreSafely(business.id);
+      if (scoring) {
+        business.score = scoring.score;
+        business.level = scoring.level;
+        business.badge = scoring.badge;
+      }
+    }
+
+    const bJson: any = business.toJSON();
+    bJson.scoreBreakdown = formatScoreBreakdown(liveDimensions);
     if (!bJson.incorporationDate && bJson.yearEstablished) {
       bJson.incorporationDate = `${bJson.yearEstablished}-01-01`;
     }
@@ -1656,6 +1668,7 @@ export async function uploadDocument(req: Request, res: Response) {
     }
 
     const fullUrl = `${req.protocol}://${req.get("host")}${relativePath}`;
+    const scoring = await recomputeTrustScoreSafely(business.id);
 
     return sendSuccess(
       res,
@@ -1665,6 +1678,12 @@ export async function uploadDocument(req: Request, res: Response) {
           ...documentRecord.toJSON(),
           fullUrl,
         },
+        ...(scoring
+          ? {
+              updatedTrustScore: scoring.score,
+              scoreBreakdown: scoring.breakdown,
+            }
+          : {}),
       },
       201
     );
@@ -1754,10 +1773,17 @@ export async function deleteDocument(req: Request, res: Response) {
     }
 
     await documentRecord.destroy();
+    const scoring = await recomputeTrustScoreSafely(business.id);
 
     return sendSuccess(res, {
       message: "Document removed successfully",
       documentId: docId,
+      ...(scoring
+        ? {
+            updatedTrustScore: scoring.score,
+            scoreBreakdown: scoring.breakdown,
+          }
+        : {}),
     });
   } catch (error) {
     console.error("Delete Document Error:", error);
@@ -2582,6 +2608,7 @@ export async function addCertification(req: Request, res: Response) {
 
     const sanitizedList = rawItems.map((item: any) => sanitizeCertInput(item, business.id));
     const createdCerts = await Certification.bulkCreate(sanitizedList);
+    const scoring = await recomputeTrustScoreSafely(business.id);
 
     return sendSuccess(
       res,
@@ -2592,6 +2619,12 @@ export async function addCertification(req: Request, res: Response) {
         count: createdCerts.length,
         ...(!isArrayInput && createdCerts[0] ? { certification: createdCerts[0] } : {}),
         certifications: isArrayInput ? createdCerts : createdCerts[0],
+        ...(scoring
+          ? {
+              updatedTrustScore: scoring.score,
+              scoreBreakdown: scoring.breakdown,
+            }
+          : {}),
       },
       201
     );
@@ -2688,10 +2721,17 @@ export async function updateCertification(req: Request, res: Response) {
     }
 
     await cert.save();
+    const scoring = await recomputeTrustScoreSafely(business.id);
 
     return sendSuccess(res, {
       message: "Certificate updated successfully",
       certification: cert,
+      ...(scoring
+        ? {
+            updatedTrustScore: scoring.score,
+            scoreBreakdown: scoring.breakdown,
+          }
+        : {}),
     });
   } catch (error: any) {
     console.error("Update Certification Error:", error);
@@ -2732,10 +2772,17 @@ export async function deleteCertification(req: Request, res: Response) {
     }
 
     await cert.destroy();
+    const scoring = await recomputeTrustScoreSafely(business.id);
 
     return sendSuccess(res, {
       message: "Certificate removed successfully",
       certificateId: certId,
+      ...(scoring
+        ? {
+            updatedTrustScore: scoring.score,
+            scoreBreakdown: scoring.breakdown,
+          }
+        : {}),
     });
   } catch (error: any) {
     console.error("Delete Certification Error:", error);
