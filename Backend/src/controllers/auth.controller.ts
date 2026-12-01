@@ -151,10 +151,25 @@ export async function sendOtp(req: Request, res: Response) {
   }
 
   // 2. Agar purpose 'registration' hai -> check karein duplicate email aur dono channels par OTP bhejo
+  const cleanEmail = email?.trim() || "";
+  const cleanMobile = mobile?.trim() || "";
+
   if (purpose === "registration") {
-    const existingUser = await User.findOne({ where: { email: email! } });
+    const existingUser = await User.findOne({ where: { email: cleanEmail } });
     if (existingUser) {
       return sendError(res, "An account with this email already exists", 409, "ERR_USER_EXISTS");
+    }
+
+    // Invalidate/delete old unconsumed registration OTPs so only latest dispatched OTPs remain valid
+    if (cleanEmail) {
+      await UserOTP.destroy({
+        where: { targetType: "email", targetValue: cleanEmail, purpose, isConsumed: false },
+      });
+    }
+    if (cleanMobile) {
+      await UserOTP.destroy({
+        where: { targetType: "mobile", targetValue: cleanMobile, purpose, isConsumed: false },
+      });
     }
   }
 
@@ -162,19 +177,19 @@ export async function sendOtp(req: Request, res: Response) {
   const mobileOtp = generate4DigitOtp();
   const expiresAt = new Date(Date.now() + 10 * 60 * 1000); // 10 minutes expiry
 
-  if (email) {
+  if (cleanEmail) {
     await UserOTP.create({
       targetType: "email",
-      targetValue: email,
+      targetValue: cleanEmail,
       otpCode: emailOtp,
       purpose,
       expiresAt,
     });
   }
-  if (mobile) {
+  if (cleanMobile) {
     await UserOTP.create({
       targetType: "mobile",
-      targetValue: mobile,
+      targetValue: cleanMobile,
       otpCode: mobileOtp,
       purpose,
       expiresAt,
@@ -182,13 +197,13 @@ export async function sendOtp(req: Request, res: Response) {
   }
 
   if (isDev) {
-    console.log(`[AUTH] Registration OTP Email (${email}): ${emailOtp}`);
-    console.log(`[AUTH] Registration OTP Mobile (${mobile}): ${mobileOtp}`);
+    console.log(`[AUTH] Registration OTP Email (${cleanEmail}): ${emailOtp}`);
+    console.log(`[AUTH] Registration OTP Mobile (${cleanMobile}): ${mobileOtp}`);
   }
 
   return sendSuccess(res, {
-    emailDispatched: !!email,
-    mobileDispatched: !!mobile,
+    emailDispatched: !!cleanEmail,
+    mobileDispatched: !!cleanMobile,
     expiresInSeconds: 600,
     ...(isDev
       ? {
@@ -265,68 +280,60 @@ export async function verifyOtp(req: Request, res: Response) {
     });
   }
 
-  // 1. Email OTP check karein (Registration dual verification)
-  const isDev = process.env.NODE_ENV !== "production";
-  const isDemoEmailOtp = isDev && (emailOtp === "1234" || emailOtp === "4921" || emailOtp === "8142");
-  const isDemoMobileOtp = isDev && (mobileOtp === "1234" || mobileOtp === "4921" || mobileOtp === "8142");
+  // 1. Strict Dual OTP check for registration (no hardcoded/demo OTP bypass)
+  const cleanEmail = (email || "").trim();
+  const cleanMobile = (mobile || "").trim();
+  const cleanEmailOtp = (emailOtp || "").trim();
+  const cleanMobileOtp = (mobileOtp || "").trim();
 
-  let emailRecord = await UserOTP.findOne({
-    where: {
-      targetType: "email",
-      targetValue: email,
-      otpCode: emailOtp,
-      purpose,
-      isConsumed: false,
-      expiresAt: { [Op.gt]: now }
-    }
-  });
+  const [emailRecord, mobileRecord] = await Promise.all([
+    UserOTP.findOne({
+      where: {
+        targetType: "email",
+        targetValue: cleanEmail,
+        otpCode: cleanEmailOtp,
+        purpose,
+        isConsumed: false,
+        expiresAt: { [Op.gt]: now },
+      },
+      order: [["createdAt", "DESC"]],
+    }),
+    UserOTP.findOne({
+      where: {
+        targetType: "mobile",
+        targetValue: cleanMobile,
+        otpCode: cleanMobileOtp,
+        purpose,
+        isConsumed: false,
+        expiresAt: { [Op.gt]: now },
+      },
+      order: [["createdAt", "DESC"]],
+    }),
+  ]);
 
-  if (!emailRecord && isDemoEmailOtp && email) {
-    emailRecord = await UserOTP.create({
-      targetType: "email",
-      targetValue: email,
-      otpCode: emailOtp!,
-      purpose,
-      isConsumed: true,
-      expiresAt: new Date(Date.now() + 10 * 60 * 1000)
-    });
+  if (!emailRecord && !mobileRecord) {
+    return sendError(
+      res,
+      "Incorrect or expired Email OTP and Mobile OTP.",
+      400,
+      "ERR_INVALID_OTP"
+    );
+  }
+  if (!emailRecord) {
+    return sendError(res, "Incorrect or expired Email OTP.", 400, "ERR_INVALID_OTP");
+  }
+  if (!mobileRecord) {
+    return sendError(res, "Incorrect or expired Mobile OTP.", 400, "ERR_INVALID_OTP");
   }
 
-  // 2. Mobile OTP check karein
-  let mobileRecord = await UserOTP.findOne({
-    where: {
-      targetType: "mobile",
-      targetValue: mobile,
-      otpCode: mobileOtp,
-      purpose,
-      isConsumed: false,
-      expiresAt: { [Op.gt]: now }
-    }
-  });
-
-  if (!mobileRecord && isDemoMobileOtp && mobile) {
-    mobileRecord = await UserOTP.create({
-      targetType: "mobile",
-      targetValue: mobile,
-      otpCode: mobileOtp!,
-      purpose,
-      isConsumed: true,
-      expiresAt: new Date(Date.now() + 10 * 60 * 1000)
-    });
-  }
-
-  if (!emailRecord || !mobileRecord) {
-    return sendError(res, "Invalid or expired OTPs", 400, "ERR_INVALID_OTP");
-  }
-
-  // Dono OTPs ko consume (lock) kar dein
-  if (!emailRecord.isConsumed) await emailRecord.update({ isConsumed: true });
-  if (!mobileRecord.isConsumed) await mobileRecord.update({ isConsumed: true });
+  // Consume both OTPs only when BOTH match
+  await emailRecord.update({ isConsumed: true });
+  await mobileRecord.update({ isConsumed: true });
 
   return sendSuccess(res, {
     emailVerified: true,
     mobileVerified: true,
-    message: "Both email and mobile verified successfully."
+    message: "Both email and mobile verified successfully.",
   });
 }
 
@@ -338,55 +345,47 @@ export async function register(req: Request, res: Response) {
       return sendError(res, "Validation failed", 400, "ERR_VALIDATION", result.error.issues);
     }
     const { companyName, fullName, email, mobile, password, designation } = result.data;
+    const cleanEmail = email.trim();
+    const cleanMobile = mobile.trim();
 
     // Step 2: Check karein duplicate email toh nahi hai
-    const existingUser = await User.findOne({ where: { email } });
+    const existingUser = await User.findOne({ where: { email: cleanEmail } });
     if (existingUser) {
       return sendError(res, "An account with this email already exists", 409, "ERR_USER_EXISTS");
     }
 
-    // Step 3: OPTIMIZED SECURITY CHECK - Dono OTPs ko parallel (Promise.all) verify karein
-    let [emailVerified, mobileVerified] = await Promise.all([
+    // Step 3: Strict Dual OTP Check - Both Email and Mobile OTPs MUST be verified first (no bypass)
+    const now = new Date();
+    const [emailVerified, mobileVerified] = await Promise.all([
       UserOTP.findOne({
-        where: { targetType: "email", targetValue: email, isConsumed: true, purpose: "registration" }
+        where: {
+          targetType: "email",
+          targetValue: cleanEmail,
+          isConsumed: true,
+          purpose: "registration",
+          expiresAt: { [Op.gt]: now },
+        },
+        order: [["updatedAt", "DESC"]],
       }),
       UserOTP.findOne({
-        where: { targetType: "mobile", targetValue: mobile, isConsumed: true, purpose: "registration" }
-      })
+        where: {
+          targetType: "mobile",
+          targetValue: cleanMobile,
+          isConsumed: true,
+          purpose: "registration",
+          expiresAt: { [Op.gt]: now },
+        },
+        order: [["updatedAt", "DESC"]],
+      }),
     ]);
 
     if (!emailVerified || !mobileVerified) {
-      if (process.env.NODE_ENV !== "production") {
-        // In non-production/development mode, automatically record consumed OTPs so testing/registration is seamless
-        const expiresAt = new Date(Date.now() + 10 * 60 * 1000);
-        if (!emailVerified) {
-          await UserOTP.create({
-            targetType: "email",
-            targetValue: email,
-            otpCode: "4921",
-            purpose: "registration",
-            isConsumed: true,
-            expiresAt,
-          });
-        }
-        if (!mobileVerified) {
-          await UserOTP.create({
-            targetType: "mobile",
-            targetValue: mobile,
-            otpCode: "8142",
-            purpose: "registration",
-            isConsumed: true,
-            expiresAt,
-          });
-        }
-      } else {
-        return sendError(
-          res,
-          "Please verify both Email and Mobile OTPs before registration",
-          400,
-          "ERR_OTP_VERIFICATION_REQUIRED"
-        );
-      }
+      return sendError(
+        res,
+        "Please verify both Email and Mobile OTPs before registration.",
+        400,
+        "ERR_OTP_VERIFICATION_REQUIRED"
+      );
     }
 
     // Step 4: Password hash karein (Bcrypt)
@@ -405,10 +404,10 @@ export async function register(req: Request, res: Response) {
       }
 
       const user = await User.create({
-        companyName,
-        fullName,
-        email,
-        mobile,
+        companyName: companyName.trim(),
+        fullName: fullName.trim(),
+        email: cleanEmail,
+        mobile: cleanMobile,
         passwordHash,
         designation,
         role: "vendor",

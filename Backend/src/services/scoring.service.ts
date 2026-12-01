@@ -238,7 +238,8 @@ export function buildVendorAuditData(params: {
   const hasBankProof = Boolean(banking?.bankProofDoc || vaultDocs.some((d) => d.categoryKey?.includes("bank")));
   const verifiedCertsCount = certs.filter((c) => c.status === "Active" || c.evidenceDoc).length;
   const pendingCertsCount = certs.filter((c) => c.status !== "Active" && !c.evidenceDoc).length;
-  const isGstinActive = statutory?.gstnStatus === "ACTIVE";
+  const hasValidGstin = Boolean(statutory?.gstin && statutory.gstin.trim().length > 0);
+  const isGstinActive = hasValidGstin && statutory?.gstnStatus === "ACTIVE";
 
   return {
     gstinAdded: Boolean(statutory?.gstin),

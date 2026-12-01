@@ -6,6 +6,7 @@ import { Input } from '@/components/ui/Input';
 import { Button } from '@/components/ui/Button';
 import { Checkbox } from '@/components/ui/Checkbox';
 import { Mail, Smartphone, Lock, Eye, EyeOff, Sparkles, CheckCircle2, ShieldCheck, UserCheck } from 'lucide-react';
+import * as authService from '@services/auth.service';
 import { toast } from 'sonner';
 
 interface Step1AccountProps {
@@ -18,9 +19,11 @@ interface Step1AccountProps {
 export function Step1Account({ data, onChange, onNext, onQuickFillDemo }: Step1AccountProps) {
   const [showPassword, setShowPassword] = useState(false);
   const [otpsDispatched, setOtpsDispatched] = useState(false);
+  const [sendingOtps, setSendingOtps] = useState(false);
+  const [verifyingOtps, setVerifyingOtps] = useState(false);
   const [showSuccessToast, setShowSuccessToast] = useState(false);
 
-  function handleSendDualOtps() {
+  async function handleSendDualOtps() {
     if (!data.authorizedName || !data.email || !data.mobile || !data.password) {
       toast.error('Missing Required Information', {
         description: 'Please complete your name, email, mobile number, and password first.',
@@ -40,22 +43,63 @@ export function Step1Account({ data, onChange, onNext, onQuickFillDemo }: Step1A
       return;
     }
 
-    setOtpsDispatched(true);
-    toast.success('Dual Verification Codes Dispatched', {
-      description: `6-digit security codes sent to ${data.email} and SMS to ${data.mobile}`,
-    });
+    setSendingOtps(true);
+    try {
+      const res = await authService.sendOtp({
+        email: data.email.trim(),
+        mobile: data.mobile.trim(),
+        purpose: 'registration',
+      });
+      const hint = (
+        res?.data as
+          | { mockOtpHint?: { emailOtp?: string; mobileOtp?: string } }
+          | undefined
+      )?.mockOtpHint;
+      onChange({ emailOtp: '', mobileOtp: '', emailVerified: false, mobileVerified: false });
+      setOtpsDispatched(true);
+      toast.success('Dual Verification Codes Dispatched', {
+        description:
+          hint?.emailOtp && hint?.mobileOtp
+            ? `OTPs sent to ${data.email} & ${data.mobile}. (Dev OTPs — Email: ${hint.emailOtp}, Mobile: ${hint.mobileOtp})`
+            : `Security codes sent to ${data.email} and SMS to ${data.mobile}`,
+      });
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Failed to send verification OTPs.';
+      toast.error('Could not dispatch OTP', { description: msg });
+    } finally {
+      setSendingOtps(false);
+    }
   }
 
-  function handleQuickVerify() {
-    onChange({
-      emailOtp: '4921',
-      mobileOtp: '8142',
-      emailVerified: true,
-      mobileVerified: true,
-    });
-    toast.success('Dual Verification Successful', {
-      description: 'Authorized corporate email & phone number verified.',
-    });
+  async function handleVerifyOtps() {
+    const cleanEmailOtp = (data.emailOtp || '').trim();
+    const cleanMobileOtp = (data.mobileOtp || '').trim();
+    if (!cleanEmailOtp || !cleanMobileOtp) {
+      toast.error('Missing OTP Codes', {
+        description: 'Please enter both Email OTP and Mobile OTP.',
+      });
+      return;
+    }
+    setVerifyingOtps(true);
+    try {
+      await authService.verifyOtp({
+        email: data.email.trim(),
+        emailOtp: cleanEmailOtp,
+        mobile: data.mobile.trim(),
+        mobileOtp: cleanMobileOtp,
+        purpose: 'registration',
+      });
+      onChange({ emailVerified: true, mobileVerified: true });
+      toast.success('Dual Verification Successful', {
+        description: 'Authorized corporate email & phone number verified.',
+      });
+    } catch (err: unknown) {
+      onChange({ emailVerified: false, mobileVerified: false });
+      const msg = err instanceof Error ? err.message : 'Incorrect or expired OTPs.';
+      toast.error('Invalid OTP Code', { description: msg });
+    } finally {
+      setVerifyingOtps(false);
+    }
   }
 
   function handleProceed() {
@@ -156,7 +200,10 @@ export function Step1Account({ data, onChange, onNext, onQuickFillDemo }: Step1A
             <Input
               type="email"
               value={data.email}
-              onChange={(e) => onChange({ email: e.target.value, emailVerified: false })}
+              onChange={(e) => {
+                setOtpsDispatched(false);
+                onChange({ email: e.target.value, emailOtp: '', emailVerified: false });
+              }}
               placeholder="e.g. vikram@meridiansteel.com"
               className="pl-9 text-sm font-medium"
             />
@@ -174,7 +221,10 @@ export function Step1Account({ data, onChange, onNext, onQuickFillDemo }: Step1A
             <Smartphone className="absolute left-3 top-2.5 size-4 text-slate-400" />
             <Input
               value={data.mobile}
-              onChange={(e) => onChange({ mobile: e.target.value, mobileVerified: false })}
+              onChange={(e) => {
+                setOtpsDispatched(false);
+                onChange({ mobile: e.target.value, mobileOtp: '', mobileVerified: false });
+              }}
               placeholder="e.g. +91 98201 44820"
               className="pl-9 text-sm font-medium"
             />
@@ -266,14 +316,14 @@ export function Step1Account({ data, onChange, onNext, onQuickFillDemo }: Step1A
                 <Input
                   value={data.emailOtp}
                   disabled={data.emailVerified}
+                  maxLength={6}
                   onChange={(e) => {
-                    const val = e.target.value;
                     onChange({
-                      emailOtp: val,
-                      emailVerified: val === '4921' || val.length === 6,
+                      emailOtp: e.target.value.replace(/\D/g, ''),
+                      emailVerified: false,
                     });
                   }}
-                  placeholder="Enter 4 or 6-digit code (e.g. 4921)"
+                  placeholder="Enter 4-digit Email OTP"
                   className="text-xs font-mono"
                 />
               </div>
@@ -292,14 +342,14 @@ export function Step1Account({ data, onChange, onNext, onQuickFillDemo }: Step1A
                 <Input
                   value={data.mobileOtp}
                   disabled={data.mobileVerified}
+                  maxLength={6}
                   onChange={(e) => {
-                    const val = e.target.value;
                     onChange({
-                      mobileOtp: val,
-                      mobileVerified: val === '8142' || val.length === 6,
+                      mobileOtp: e.target.value.replace(/\D/g, ''),
+                      mobileVerified: false,
                     });
                   }}
-                  placeholder="Enter SMS code (e.g. 8142)"
+                  placeholder="Enter 4-digit Mobile OTP"
                   className="text-xs font-mono"
                 />
               </div>
@@ -308,19 +358,24 @@ export function Step1Account({ data, onChange, onNext, onQuickFillDemo }: Step1A
             <div className="flex items-center justify-between pt-1">
               <button
                 type="button"
-                onClick={handleSendDualOtps}
-                className="text-xs text-primary-700 font-semibold hover:underline"
+                disabled={sendingOtps}
+                onClick={() => void handleSendDualOtps()}
+                className="text-xs text-primary-700 font-semibold hover:underline disabled:opacity-50"
               >
-                Resend codes
+                {sendingOtps ? 'Sending...' : 'Resend codes'}
               </button>
               {(!data.emailVerified || !data.mobileVerified) && (
-                <button
+                <Button
                   type="button"
-                  onClick={handleQuickVerify}
-                  className="text-xs text-emerald-700 font-semibold hover:underline flex items-center gap-1"
+                  size="sm"
+                  variant="primary"
+                  disabled={verifyingOtps}
+                  onClick={() => void handleVerifyOtps()}
+                  className="text-xs h-7 font-bold"
                 >
-                  <UserCheck className="size-3.5" /> Auto-Verify for Testing
-                </button>
+                  <UserCheck className="size-3.5 mr-1" />
+                  {verifyingOtps ? 'Verifying...' : 'Verify OTPs'}
+                </Button>
               )}
             </div>
           </div>

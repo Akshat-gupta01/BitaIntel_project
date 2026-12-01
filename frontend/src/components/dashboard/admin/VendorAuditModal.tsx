@@ -730,6 +730,20 @@ export function VendorAuditModal({
 
   // Final Decision Handler
   const handleDecision = async (decision: 'APPROVED' | 'REJECTED' | 'ACTION_REQUIRED') => {
+    if (decision === 'APPROVED') {
+      const hasGstin = Boolean(vendor?.statutory?.gstin?.trim());
+      const isGstinActive = hasGstin && vendor?.statutory?.gstnStatus === 'ACTIVE';
+      if (!isGstinActive) {
+        setActiveTab('step2');
+        toast.warning('Live GSTN Verification Required First', {
+          description: hasGstin
+            ? 'Please verify the vendor GSTIN via Captcha in Step 2 ("2. Statutory") so GSTN status becomes ACTIVE before final dossier approval.'
+            : 'Vendor has not submitted a GSTIN yet. Ask vendor to add GSTIN via Action Required.',
+        });
+        return;
+      }
+    }
+
     if ((decision === 'REJECTED' || decision === 'ACTION_REQUIRED') && !notes.trim()) {
       toast.error('Audit Notes Required', {
         description: `Please enter remarks explaining why this application is being marked as ${decision}.`,
@@ -1414,12 +1428,18 @@ export function VendorAuditModal({
                         <span className="text-slate-500">GSTIN Status:</span>
                         <span
                           className={`font-bold ${
-                            vendor.statutory?.gstnStatus === 'ACTIVE'
+                            vendor.statutory?.gstin && vendor.statutory?.gstnStatus === 'ACTIVE'
                               ? 'text-emerald-700'
-                              : 'text-amber-700'
+                              : vendor.statutory?.gstnStatus === 'INVALID'
+                              ? 'text-rose-700'
+                              : vendor.statutory?.gstin
+                              ? 'text-amber-700'
+                              : 'text-slate-500'
                           }`}
                         >
-                          {vendor.statutory?.gstnStatus || 'PENDING'}
+                          {vendor.statutory?.gstin
+                            ? vendor.statutory?.gstnStatus || 'PENDING'
+                            : 'NOT PROVIDED'}
                         </span>
                       </div>
                       <div className="flex justify-between py-1 border-b border-slate-100">
@@ -1617,14 +1637,19 @@ export function VendorAuditModal({
                       </span>
                       <span
                         className={`text-[10px] block font-bold mt-1 ${
-                          vendor.statutory?.gstnStatus === 'ACTIVE'
+                          vendor.statutory?.gstin && vendor.statutory?.gstnStatus === 'ACTIVE'
                             ? 'text-emerald-700'
                             : vendor.statutory?.gstnStatus === 'INVALID'
                             ? 'text-rose-700'
-                            : 'text-amber-700'
+                            : vendor.statutory?.gstin
+                            ? 'text-amber-700'
+                            : 'text-slate-500'
                         }`}
                       >
-                        Status: {vendor.statutory?.gstnStatus || 'PENDING'}
+                        Status:{' '}
+                        {vendor.statutory?.gstin
+                          ? vendor.statutory?.gstnStatus || 'PENDING'
+                          : 'NOT PROVIDED'}
                       </span>
                     </div>
                     <div className="p-3.5 bg-slate-50 rounded-xl border border-slate-200">
@@ -1634,8 +1659,15 @@ export function VendorAuditModal({
                       <span className="font-mono text-sm font-bold text-slate-900">
                         {vendor.statutory?.pan || 'N/A'}
                       </span>
-                      <span className="text-[10px] text-emerald-700 block font-bold mt-1">
-                        Status: {vendor.statutory?.panStatus || 'VERIFIED'}
+                      <span
+                        className={`text-[10px] block font-bold mt-1 ${
+                          vendor.statutory?.pan ? 'text-emerald-700' : 'text-slate-500'
+                        }`}
+                      >
+                        Status:{' '}
+                        {vendor.statutory?.pan
+                          ? vendor.statutory?.panStatus || 'VERIFIED'
+                          : 'NOT PROVIDED'}
                       </span>
                     </div>
                     <div className="p-3.5 bg-slate-50 rounded-xl border border-slate-200">

@@ -92,7 +92,7 @@ StatutoryIdentifier.init(
     gstnStatus: {
       type: DataTypes.STRING(50),
       allowNull: false,
-      defaultValue: "ACTIVE"
+      defaultValue: "NOT_PROVIDED"
     },
     filingFrequency: {
       type: DataTypes.STRING(50),

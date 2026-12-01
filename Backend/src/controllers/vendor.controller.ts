@@ -573,8 +573,8 @@ export async function updateProfile(req: Request, res: Response) {
             duns: cleanDuns ?? null,
             dunsNumber: cleanDuns ?? null,
             lei: cleanLei ?? null,
-            mcaStatus: "ACTIVE",
-            gstnStatus: "ACTIVE",
+            mcaStatus: "PENDING",
+            gstnStatus: "NOT_PROVIDED",
             filingFrequency: "Monthly (GSTR-3B)",
             statutoryPayload: {
               ...(cleanTan ? { tan: cleanTan } : {}),
@@ -828,7 +828,14 @@ export async function createStatutory(req: Request, res: Response) {
       if (lei !== undefined) newPayload.lei = lei ? String(lei).trim().toUpperCase() : null;
 
       await existing.update({
-        ...(cleanGstin !== null ? { gstin: cleanGstin } : {}),
+        ...(cleanGstin !== null
+          ? {
+              gstin: cleanGstin,
+              ...(cleanGstin !== existing.gstin ? { gstnStatus: "PENDING" } : {}),
+            }
+          : gstin !== undefined
+          ? { gstin: null, gstnStatus: "NOT_PROVIDED" }
+          : {}),
         ...(finalPan !== null ? { pan: finalPan } : {}),
         ...(cleanCin !== null ? { cin: cleanCin } : {}),
         ...(rawUdyamMsme !== null ? { udyamMsme: rawUdyamMsme } : {}),
@@ -877,7 +884,7 @@ export async function createStatutory(req: Request, res: Response) {
       lei: lei ? String(lei).trim().toUpperCase() : null,
       filingFrequency: filingFrequency || "Monthly (GSTR-3B)",
       mcaStatus: "ACTIVE",
-      gstnStatus: cleanGstin ? "PENDING" : "ACTIVE",
+      gstnStatus: cleanGstin ? "PENDING" : "NOT_PROVIDED",
       statutoryPayload: initialPayload,
     });
     try {
@@ -969,7 +976,7 @@ export async function updateStatutory(req: Request, res: Response) {
         lei: lei ? String(lei).trim().toUpperCase() : null,
         filingFrequency: filingFrequency?.trim() || "Monthly (GSTR-3B)",
         mcaStatus: "ACTIVE",
-        gstnStatus: cleanGstin ? "PENDING" : "ACTIVE",
+        gstnStatus: cleanGstin ? "PENDING" : "NOT_PROVIDED",
         statutoryPayload: initialPayload,
       });
       try {
@@ -1005,6 +1012,9 @@ export async function updateStatutory(req: Request, res: Response) {
         updates.gstnStatus = "PENDING";
       }
       updates.gstin = cleanGstin;
+    } else if (gstin !== undefined) {
+      updates.gstin = null;
+      updates.gstnStatus = "NOT_PROVIDED";
     }
     if (cleanCin) {
       if (cleanCin !== statutory.cin) {

@@ -46,9 +46,12 @@ export function Step1QuickRegisterForm() {
 
   const [showPassword, setShowPassword] = useState(false);
   const [otpsDispatched, setOtpsDispatched] = useState(false);
+  const [sendingOtps, setSendingOtps] = useState(false);
+  const [verifyingOtps, setVerifyingOtps] = useState(false);
+  const [devOtpHint, setDevOtpHint] = useState<{ emailOtp?: string; mobileOtp?: string } | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  // Quick fill demo sample data for zero-friction evaluation
+  // Quick fill demo sample data (OTP must still be requested & verified)
   function handleFillSample() {
     const uniqueSuffix = Date.now().toString().slice(-4);
     setFormData({
@@ -59,15 +62,16 @@ export function Step1QuickRegisterForm() {
       mobile: '+91 98450 ' + uniqueSuffix.padStart(5, '1'),
       password: 'SecurePassword2026@',
       confirmPassword: 'SecurePassword2026@',
-      emailOtp: '4921',
-      mobileOtp: '8142',
-      emailVerified: true,
-      mobileVerified: true,
+      emailOtp: '',
+      mobileOtp: '',
+      emailVerified: false,
+      mobileVerified: false,
       acceptTerms: true,
     });
-    setOtpsDispatched(true);
+    setOtpsDispatched(false);
+    setDevOtpHint(null);
     toast.success('Sample Enterprise Profile Loaded', {
-      description: `Prefilled for Kavita Rao (kavita.${uniqueSuffix}@greenleafextracts.in).`,
+      description: `Click "Send Verification OTPs" to verify email and mobile for kavita.${uniqueSuffix}@greenleafextracts.in.`,
     });
   }
 
@@ -91,37 +95,60 @@ export function Step1QuickRegisterForm() {
       return;
     }
 
+    setSendingOtps(true);
     try {
-      await authService.sendOtp({
-        email: formData.email,
-        mobile: formData.mobile,
+      const res: any = await authService.sendOtp({
+        email: formData.email.trim(),
+        mobile: formData.mobile.trim(),
         purpose: 'registration',
       });
+      const hint = res?.data?.mockOtpHint;
+      setDevOtpHint(
+        hint && typeof hint === 'object'
+          ? { emailOtp: hint.emailOtp, mobileOtp: hint.mobileOtp }
+          : null
+      );
+      setFormData((prev) => ({
+        ...prev,
+        emailOtp: '',
+        mobileOtp: '',
+        emailVerified: false,
+        mobileVerified: false,
+      }));
       setOtpsDispatched(true);
       toast.success('Verification Codes Sent', {
-        description: `Security OTPs dispatched to ${formData.email} and ${formData.mobile}`,
+        description:
+          hint?.emailOtp && hint?.mobileOtp
+            ? `OTPs sent to ${formData.email} & ${formData.mobile}. (Dev OTPs — Email: ${hint.emailOtp}, Mobile: ${hint.mobileOtp})`
+            : `Security OTPs dispatched to ${formData.email} and ${formData.mobile}`,
       });
     } catch (err: any) {
       toast.error('Could not dispatch OTP', {
         description: err.message || 'Server communication failed.',
       });
+    } finally {
+      setSendingOtps(false);
     }
   }
 
-  async function handleAutoVerify() {
-    if (!formData.emailOtp || !formData.mobileOtp) {
+  async function verifyDualOtpsStrict(): Promise<boolean> {
+    const cleanEmailOtp = formData.emailOtp.trim();
+    const cleanMobileOtp = formData.mobileOtp.trim();
+
+    if (!cleanEmailOtp || !cleanMobileOtp) {
       toast.error('Missing OTP Codes', {
-        description: 'Please enter both the email and mobile verification codes.',
+        description: 'Please enter both the Email OTP and Mobile OTP before verifying.',
       });
-      return;
+      return false;
     }
 
+    setVerifyingOtps(true);
     try {
       await authService.verifyOtp({
-        email: formData.email,
-        emailOtp: formData.emailOtp,
-        mobile: formData.mobile,
-        mobileOtp: formData.mobileOtp,
+        email: formData.email.trim(),
+        emailOtp: cleanEmailOtp,
+        mobile: formData.mobile.trim(),
+        mobileOtp: cleanMobileOtp,
         purpose: 'registration',
       });
       setFormData((prev) => ({
@@ -132,10 +159,19 @@ export function Step1QuickRegisterForm() {
       toast.success('Dual Channel OTPs Verified', {
         description: 'Email and Mobile security verified for authorized signatory.',
       });
+      return true;
     } catch (err: any) {
-      toast.error('Verification Failed', {
-        description: err.message || 'Invalid or expired OTPs.',
+      setFormData((prev) => ({
+        ...prev,
+        emailVerified: false,
+        mobileVerified: false,
+      }));
+      toast.error('Invalid OTP Code', {
+        description: err.message || 'Incorrect or expired Email / Mobile OTPs.',
       });
+      return false;
+    } finally {
+      setVerifyingOtps(false);
     }
   }
 
@@ -174,10 +210,25 @@ export function Step1QuickRegisterForm() {
       toast.error('You must accept the Terms of Service to register.');
       return;
     }
+    if (!otpsDispatched && (!formData.emailVerified || !formData.mobileVerified)) {
+      toast.error('OTP Verification Required', {
+        description: 'Please click "Send Verification OTPs" and verify both Email & Mobile OTPs first.',
+      });
+      return;
+    }
 
     setIsSubmitting(true);
 
     try {
+      // If OTPs aren't verified yet, validate them strictly against backend before registering
+      if (!formData.emailVerified || !formData.mobileVerified) {
+        const otpOk = await verifyDualOtpsStrict();
+        if (!otpOk) {
+          setIsSubmitting(false);
+          return;
+        }
+      }
+
       // Register user in backend & AuthContext
       await registerStep1({
         authorizedName: formData.authorizedName,
@@ -289,7 +340,16 @@ export function Step1QuickRegisterForm() {
                 required
                 type="email"
                 value={formData.email}
-                onChange={(e) => setFormData({ ...formData, email: e.target.value, emailVerified: false })}
+                onChange={(e) => {
+                  setOtpsDispatched(false);
+                  setDevOtpHint(null);
+                  setFormData({
+                    ...formData,
+                    email: e.target.value,
+                    emailOtp: '',
+                    emailVerified: false,
+                  });
+                }}
                 placeholder="e.g. kavita@greenleafextracts.in"
                 className="pl-9 text-sm font-medium"
               />
@@ -306,7 +366,16 @@ export function Step1QuickRegisterForm() {
               <Input
                 required
                 value={formData.mobile}
-                onChange={(e) => setFormData({ ...formData, mobile: e.target.value, mobileVerified: false })}
+                onChange={(e) => {
+                  setOtpsDispatched(false);
+                  setDevOtpHint(null);
+                  setFormData({
+                    ...formData,
+                    mobile: e.target.value,
+                    mobileOtp: '',
+                    mobileVerified: false,
+                  });
+                }}
                 placeholder="e.g. +91 98450 12345"
                 className="pl-9 text-sm font-medium"
               />
@@ -371,10 +440,11 @@ export function Step1QuickRegisterForm() {
                 type="button"
                 variant="outline"
                 size="sm"
+                disabled={sendingOtps}
                 onClick={handleSendDualOtps}
                 className="text-xs bg-white text-primary-700 border-primary-300 hover:bg-primary-50 shadow-2xs h-7"
               >
-                Send Verification OTPs
+                {sendingOtps ? 'Sending...' : 'Send Verification OTPs'}
               </Button>
             ) : (
               <span className="text-[11px] font-semibold text-emerald-700 flex items-center gap-1">
@@ -399,14 +469,16 @@ export function Step1QuickRegisterForm() {
                   </div>
                   <Input
                     value={formData.emailOtp}
+                    disabled={formData.emailVerified}
+                    maxLength={6}
                     onChange={(e) =>
                       setFormData({
                         ...formData,
-                        emailOtp: e.target.value,
-                        emailVerified: e.target.value === '4921' || e.target.value.length === 6,
+                        emailOtp: e.target.value.replace(/\D/g, ''),
+                        emailVerified: false,
                       })
                     }
-                    placeholder="Enter 4-digit code (e.g. 4921)"
+                    placeholder="Enter 4-digit Email OTP"
                     className="text-xs font-mono"
                   />
                 </div>
@@ -424,35 +496,49 @@ export function Step1QuickRegisterForm() {
                   </div>
                   <Input
                     value={formData.mobileOtp}
+                    disabled={formData.mobileVerified}
+                    maxLength={6}
                     onChange={(e) =>
                       setFormData({
                         ...formData,
-                        mobileOtp: e.target.value,
-                        mobileVerified: e.target.value === '8142' || e.target.value.length === 6,
+                        mobileOtp: e.target.value.replace(/\D/g, ''),
+                        mobileVerified: false,
                       })
                     }
-                    placeholder="Enter SMS code (e.g. 8142)"
+                    placeholder="Enter 4-digit Mobile OTP"
                     className="text-xs font-mono"
                   />
                 </div>
               </div>
 
+              {devOtpHint?.emailOtp && devOtpHint?.mobileOtp && (!formData.emailVerified || !formData.mobileVerified) && (
+                <p className="text-[11px] font-mono text-primary-800 bg-white/90 border border-primary-200 rounded-lg px-2.5 py-1.5">
+                  Dev OTP Codes — Email: <strong>{devOtpHint.emailOtp}</strong> · Mobile:{' '}
+                  <strong>{devOtpHint.mobileOtp}</strong>
+                </p>
+              )}
+
               <div className="flex items-center justify-between pt-1">
                 <button
                   type="button"
+                  disabled={sendingOtps}
                   onClick={handleSendDualOtps}
-                  className="text-xs text-primary-700 font-semibold hover:underline"
+                  className="text-xs text-primary-700 font-semibold hover:underline disabled:opacity-50"
                 >
                   Resend codes
                 </button>
                 {(!formData.emailVerified || !formData.mobileVerified) && (
-                  <button
+                  <Button
                     type="button"
-                    onClick={handleAutoVerify}
-                    className="text-xs text-emerald-700 font-bold hover:underline flex items-center gap-1"
+                    size="sm"
+                    variant="primary"
+                    disabled={verifyingOtps}
+                    onClick={() => void verifyDualOtpsStrict()}
+                    className="text-xs h-7 font-bold"
                   >
-                    <UserCheck className="size-3.5" /> Auto-Verify for Demo
-                  </button>
+                    <UserCheck className="size-3.5 mr-1" />
+                    {verifyingOtps ? 'Verifying...' : 'Verify OTPs'}
+                  </Button>
                 )}
               </div>
             </div>

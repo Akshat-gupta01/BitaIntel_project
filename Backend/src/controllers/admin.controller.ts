@@ -334,10 +334,15 @@ export async function verifyStatutory(req: Request, res: Response) {
         );
       }
 
-      // A. Statutory status ACTIVE mark karo
-      statutory.gstnStatus = "ACTIVE";
-      statutory.lastSyncedAt = new Date();
-      await statutory.save();
+      // Require live captcha-based GSTN verification before final approval (no bypass)
+      if (statutory.gstnStatus !== "ACTIVE") {
+        return sendError(
+          res,
+          `GSTIN is not live-verified yet (current status: ${statutory.gstnStatus || "PENDING"}). Please verify GSTIN with live GSTN Captcha first before final approval.`,
+          400,
+          "ERR_GSTIN_NOT_LIVE_VERIFIED"
+        );
+      }
 
       // B. Mark Business as Verified
       business.verified = true;

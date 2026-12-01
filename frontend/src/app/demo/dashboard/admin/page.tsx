@@ -1211,12 +1211,19 @@ export default function AdminDashboardPage() {
                               </div>
                               <span
                                 className={`text-[10px] font-bold px-1.5 py-0.5 rounded-sm inline-block mt-0.5 ${
-                                  vendor.statutory?.gstnStatus === 'ACTIVE'
+                                  vendor.statutory?.gstin && vendor.statutory?.gstnStatus === 'ACTIVE'
                                     ? 'bg-emerald-100 text-emerald-800'
-                                    : 'bg-amber-100 text-amber-800'
+                                    : vendor.statutory?.gstnStatus === 'INVALID'
+                                    ? 'bg-rose-100 text-rose-800'
+                                    : vendor.statutory?.gstin
+                                    ? 'bg-amber-100 text-amber-800'
+                                    : 'bg-slate-100 text-slate-600'
                                 }`}
                               >
-                                GSTN: {vendor.statutory?.gstnStatus || 'PENDING'}
+                                GSTN:{' '}
+                                {vendor.statutory?.gstin
+                                  ? vendor.statutory?.gstnStatus || 'PENDING'
+                                  : 'NOT PROVIDED'}
                               </span>
                             </td>
 

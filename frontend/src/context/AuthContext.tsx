@@ -474,6 +474,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       return [
         'dashboard.view',
         'vendors.view',
+        'business_profile.view',
         'verification.view',
         'verification.edit',
         'verification.approve',
@@ -492,6 +493,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       return [
         'dashboard.view',
         'vendors.view',
+        'business_profile.view',
         'verification.view',
         'verification.edit',
         'documents.view',
@@ -506,6 +508,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       return [
         'dashboard.view',
         'vendors.view',
+        'business_profile.view',
         'complaints.view',
         'complaints.create',
         'audit_logs.view',
@@ -513,6 +516,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       ].includes(permission);
     }
     return [
+      'business_profile.view',
+      'business_profile.edit',
       'vendors.edit',
       'documents.view',
       'documents.create',
